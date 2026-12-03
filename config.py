@@ -7,25 +7,44 @@ load_dotenv()
 
 class Config:
     SECRET_KEY = os.environ.get("SECRET_KEY", "dev-key-for-internal-use-only-123")
-    SUPERADMIN_SECRET = os.environ.get(
-        "SUPERADMIN_SECRET", "dev-superadmin-secret-change-me"
+    # Admin login (/admin). ADMIN_PASSWORD is the shared admin password; if it is
+    # not set, the older SUPERADMIN_SECRET is used so existing setups keep working.
+    ADMIN_PASSWORD = (
+        os.environ.get("ADMIN_PASSWORD")
+        or os.environ.get("SUPERADMIN_SECRET")
+        or "dev-admin-password-change-me"
     )
+    ADMIN_SESSION_HOURS = int(os.environ.get("ADMIN_SESSION_HOURS", "168"))
     DATABASE_PATH = os.environ.get("DATABASE_PATH", "data/planner.db")
     ENABLE_SCREENSHOT_UPLOAD = (
         os.environ.get("ENABLE_SCREENSHOT_UPLOAD", "false").lower() == "true"
     )
     GA_MEASUREMENT_ID = os.environ.get("GA_MEASUREMENT_ID")
-    EXTERNAL_API_SECRET = os.environ.get("EXTERNAL_API_SECRET", "mN4!pQs6JrYwV9")
     # Player lookup (name/avatar/alliance) via https://api.mightpulse.com
     MIGHTPULSE_API_KEY = os.environ.get("MIGHTPULSE_API_KEY")
     MIGHTPULSE_BASE_URL = os.environ.get(
         "MIGHTPULSE_BASE_URL", "https://api.mightpulse.com/v1"
+    )
+    # Brakes on the lookup, kept just under the MightPulse limits (60/min, 5000/day)
+    MIGHTPULSE_MAX_PER_MINUTE = int(os.environ.get("MIGHTPULSE_MAX_PER_MINUTE", "50"))
+    MIGHTPULSE_MAX_PER_DAY = int(os.environ.get("MIGHTPULSE_MAX_PER_DAY", "4500"))
+    LOOKUP_MAX_PER_VISITOR_MINUTE = int(
+        os.environ.get("LOOKUP_MAX_PER_VISITOR_MINUTE", "10")
     )
     MAX_CONTENT_LENGTH = 5 * 1024 * 1024  # 5MB upload limit
 
     # Session cookie security defaults
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = os.environ.get("SESSION_COOKIE_SAMESITE", "Lax")
-    SESSION_COOKIE_SECURE = (
-        os.environ.get("SESSION_COOKIE_SECURE", "false").lower() == "true"
+    # Cookies only over HTTPS. On by default when hosted (Railway / Azure App
+    # Service), off for local http://localhost; SESSION_COOKIE_SECURE overrides.
+    _HOSTED = bool(
+        os.environ.get("RAILWAY_ENVIRONMENT") or os.environ.get("WEBSITE_SITE_NAME")
     )
+    SESSION_COOKIE_SECURE = (
+        os.environ.get("SESSION_COOKIE_SECURE", "true" if _HOSTED else "false").lower()
+        == "true"
+    )
+    # Form tokens stay valid as long as the visitor's session (Flask-WTF's default
+    # is 1 hour, after which a form left open fails with "Bad Request").
+    WTF_CSRF_TIME_LIMIT = None

@@ -12,17 +12,28 @@ dan blijft alles bewaard bij elke redeploy.
    | Variabele | Waarde |
    |---|---|
    | `SECRET_KEY` | lange willekeurige tekst (bijv. `python -c "import secrets;print(secrets.token_urlsafe(48))"`) |
-   | `SUPERADMIN_SECRET` | andere lange willekeurige tekst |
+   | `ADMIN_PASSWORD` | het wachtwoord waarmee admins inloggen op `/admin`. Kies een lang wachtwoord (minstens 10 tekens). Staat deze variabele er niet, dan geldt de oude `SUPERADMIN_SECRET` als wachtwoord. |
    | `MIGHTPULSE_API_KEY` | optioneel: API-key van https://api.mightpulse.com (inloggen met Discord → Create API key). Vult naam, avatar en alliance automatisch in na het invullen van een Player ID. Zonder key typen spelers hun naam zelf. |
-   | `SESSION_COOKIE_SECURE` | `true` |
+   | `ADMIN_SESSION_HOURS` | optioneel: hoe lang een admin ingelogd blijft, in uren (standaard `168` = 7 dagen) |
 
-   Zonder `SECRET_KEY` en `SUPERADMIN_SECRET` start de app op Railway bewust niet.
+   Zonder `SECRET_KEY` en een admin-wachtwoord start de app op Railway bewust niet.
 4. **Domein**: Settings → Networking → **Generate Domain**. De app luistert op Railway's `$PORT` (meestal 8080); de target port van het domein moet daarmee overeenkomen.
+
+## Vaste links
+
+| Link | Voor wie | Wat |
+|---|---|---|
+| `/` | spelers | inschrijfformulier (of "inschrijving gesloten") |
+| `/schedule` | iedereen | het rooster |
+| `/admin` | admins | inloggen en beheren: open/dicht, sluitingstijd, nieuw event starten |
+
+Er is altijd precies één actief event. "Start a new event" in het beheer begint met een lege lijst;
+het vorige event blijft bewaard onder "Previous events" tot je het daar zelf verwijdert.
 
 ## Controleren
 
 - In de deploy-logs mag **geen** regel `WARNING: no Railway Volume attached` staan.
-- Test: maak een event aan, klik *Redeploy*, en kijk of het event er nog is.
+- Test: schrijf een speler in, klik *Redeploy*, en kijk of de inschrijving er nog is.
 
 ## Goed om te weten (Free plan)
 

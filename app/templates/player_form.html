@@ -95,6 +95,23 @@
         </header>
 
 
+        <!-- Closing time and link to the schedule -->
+        <div class="max-w-2xl mx-auto mb-8 text-center space-y-3">
+            {% if event.closes_at %}
+            <div id="closing-banner" data-closes-at="{{ event.closes_at }}" data-server-now="{{ server_now_ms }}"
+                 class="bg-kvk-gray-800 border border-kvk-gold/40 rounded-lg px-4 py-3 text-sm text-gray-200">
+                <span class="font-semibold text-kvk-gold">{{ t("reg_closes") }}:</span>
+                <span class="whitespace-nowrap">{{ event.closes_at|replace('T', ' ') }} UTC</span>
+                <span id="closing-local" class="text-gray-400 whitespace-nowrap"></span>
+                <div id="closing-countdown" class="mt-1 text-base font-bold text-gray-100"></div>
+            </div>
+            {% endif %}
+            <a href="{{ url_for('schedule') }}" class="inline-block text-sm text-gray-300 hover:text-kvk-gold underline">
+                {{ t("view_schedule") }}
+            </a>
+        </div>
+
+
         <!-- Language -->
         <section class="text-center mb-8">
 
@@ -154,7 +171,7 @@
 
 
         <!-- Submission Form -->
-        <form action="/event/{{ event.uid }}/submit"
+        <form action="{{ url_for('submit') }}"
               method="POST"
               {% if enable_screenshot_upload %}enctype="multipart/form-data"{% endif %}
               class="bg-kvk-gray-800 p-6 rounded-xl shadow-lg border border-kvk-gray-700">
@@ -834,6 +851,52 @@
             not_found: {{ t("pf_not_found")|tojson }},
             lookup_unavailable: {{ t("pf_lookup_unavailable")|tojson }}
         };
+        // Closing time: show it in the visitor's own time zone and count down.
+        (function () {
+            const banner = document.getElementById('closing-banner');
+            if (!banner) return;
+            const closes = new Date(banner.dataset.closesAt + ':00Z');
+            if (isNaN(closes.getTime())) return;
+            const localEl = document.getElementById('closing-local');
+            const countdownEl = document.getElementById('closing-countdown');
+            const yourTime = {{ t("reg_your_time")|tojson }};
+            const leftWord = {{ t("reg_time_left")|tojson }};
+            localEl.textContent = '(' + yourTime + ': ' +
+                closes.toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + ')';
+            // Count down on the server's clock, so a wrong phone clock does not matter.
+            const serverNow = Number(banner.dataset.serverNow);
+            const offset = serverNow > 0 ? serverNow - Date.now() : 0;
+            let timer = null;
+            function tick() {
+                const seconds = Math.floor((closes.getTime() - (Date.now() + offset)) / 1000);
+                if (seconds <= 0) {
+                    countdownEl.textContent = '0m ' + leftWord;
+                    if (timer) clearInterval(timer);
+                    // Reload once to show the "closed" page (never in a loop).
+                    const key = 'closing-reload-' + banner.dataset.closesAt;
+                    try {
+                        if (!sessionStorage.getItem(key)) {
+                            sessionStorage.setItem(key, '1');
+                            window.location.reload();
+                        }
+                    } catch (e) { /* no sessionStorage: stay on the page */ }
+                    return;
+                }
+                const d = Math.floor(seconds / 86400);
+                const h = Math.floor((seconds % 86400) / 3600);
+                const m = Math.floor((seconds % 3600) / 60);
+                const sec = seconds % 60;
+                const parts = [];
+                if (d > 0) parts.push(d + 'd');
+                if (d > 0 || h > 0) parts.push(h + 'h');
+                parts.push(m + 'm');
+                if (d === 0) parts.push(sec + 's');
+                countdownEl.textContent = parts.join(' ') + ' ' + leftWord;
+            }
+            timer = setInterval(tick, 1000);
+            tick();
+        })();
+
         const PLAYER_LOOKUP_ENABLED = {{ 'true' if player_lookup_enabled() else 'false' }};
 
         document.addEventListener('DOMContentLoaded', function () {

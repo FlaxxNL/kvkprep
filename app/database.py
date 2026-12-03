@@ -1,4 +1,6 @@
+import json
 import os
+import secrets
 import sqlite3
 
 from flask import g
@@ -61,6 +63,42 @@ def init_db():
         except sqlite3.OperationalError as e:
             if "duplicate column name" not in str(e):
                 raise
+
+    # Single-kingdom mode: registration can be opened/closed and can close
+    # automatically at a set time (closes_at, UTC "YYYY-MM-DDTHH:MM").
+    for column, ddl in (
+        ("is_open", "ALTER TABLE events ADD COLUMN is_open INTEGER DEFAULT 1"),
+        ("closes_at", "ALTER TABLE events ADD COLUMN closes_at TEXT DEFAULT NULL"),
+    ):
+        if column not in columns:
+            try:
+                cursor.execute(ddl)
+            except sqlite3.OperationalError as e:
+                if "duplicate column name" not in str(e):
+                    raise
+
+    # Key/value settings (which event is the active one)
+    cursor.execute(
+        "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)"
+    )
+    # Shared counters for rate limiting (works across gunicorn workers)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS rate_counters (
+            key TEXT PRIMARY KEY,
+            count INTEGER NOT NULL,
+            expires_at INTEGER NOT NULL
+        )
+    """)
+    # Player lookup cache (MightPulse), shared across workers
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS player_cache (
+            fid TEXT PRIMARY KEY,
+            nickname TEXT,
+            avatar_url TEXT,
+            alliance TEXT,
+            fetched_at INTEGER NOT NULL
+        )
+    """)
 
     # 2. Ensure 'submissions' table exists and has the correct schema
     cursor.execute("""
@@ -178,6 +216,75 @@ def init_db():
                 raise
 
     db.commit()
+    ensure_active_event(db)
+
+
+DEFAULT_ACTIVE_DAYS = {
+    "construction": True,
+    "training": True,
+    "research": True,
+    "research_day": 2,
+    "combo": True,
+}
+
+
+def get_setting(db, key, default=None):
+    row = db.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    return row[0] if row and row[0] is not None else default
+
+
+def set_setting(db, key, value):
+    db.execute(
+        "INSERT INTO settings (key, value) VALUES (?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (key, value),
+    )
+
+
+def create_event(db, name, slot_count=48, server_id=None, is_open=1, uid=None):
+    """Insert a new, empty event and return its uid (not yet made active)."""
+    if uid is None:
+        alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
+        while True:
+            uid = "".join(secrets.choice(alphabet) for _ in range(8))
+            if not db.execute("SELECT 1 FROM events WHERE uid = ?", (uid,)).fetchone():
+                break
+    db.execute(
+        "INSERT OR IGNORE INTO events (uid, name, active_days, admin_secret, slot_count, server_id, is_open) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (
+            uid,
+            name,
+            json.dumps(DEFAULT_ACTIVE_DAYS),
+            secrets.token_urlsafe(16),  # legacy column, no longer used for login
+            slot_count,
+            server_id,
+            1 if is_open else 0,
+        ),
+    )
+    return uid
+
+
+def ensure_active_event(db):
+    """Make sure exactly one event is marked active and return its uid.
+
+    Existing database: the most recently created event becomes the active one.
+    Empty database: a default event is created.
+    """
+    uid = get_setting(db, "active_event_uid")
+    if uid and db.execute("SELECT 1 FROM events WHERE uid = ?", (uid,)).fetchone():
+        return uid
+    row = db.execute("SELECT uid FROM events ORDER BY id DESC LIMIT 1").fetchone()
+    if row:
+        uid = row[0]
+    else:
+        # Fixed uid + INSERT OR IGNORE: safe when two workers start at once.
+        uid = create_event(
+            db, os.environ.get("EVENT_NAME", "KvK Prep"), slot_count=48, uid="main"
+        )
+    set_setting(db, "active_event_uid", uid)
+    db.commit()
+    return uid
 
 
 def init_app(app):

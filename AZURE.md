@@ -41,7 +41,7 @@ az webapp config appsettings set -g $RG -n $APP --settings \
   GUNICORN_THREADS=4 \
   SESSION_COOKIE_SECURE=true \
   SECRET_KEY="$(python3 -c 'import secrets;print(secrets.token_urlsafe(48))')" \
-  SUPERADMIN_SECRET="$(python3 -c 'import secrets;print(secrets.token_urlsafe(32))')"
+  ADMIN_PASSWORD="<kies-een-lang-wachtwoord>"
 
 # Optioneel MIGHTPULSE_API_KEY (spelersnaam/avatar opzoeken) apart zetten, niet in je shell-history:
 #   Portal → App Service → Settings → Environment variables → + Add
@@ -51,7 +51,7 @@ az webapp config set -g $RG -n $APP --always-on true
 az webapp restart -g $RG -n $APP
 ```
 
-Het superadmin-geheim terugvinden: Portal → App Service → *Environment variables* → `SUPERADMIN_SECRET`.
+Admins loggen in op `/admin` met `ADMIN_PASSWORD` (terug te vinden of te wijzigen: Portal → App Service → *Environment variables*).
 
 ## Nieuwe versie uitrollen
 

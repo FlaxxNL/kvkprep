@@ -106,7 +106,7 @@ cd kvkprep
 *   **Configure Environment Variables:**
 ```bash
 cp .env.example .env
-# Set a custom SECRET_KEY and SUPERADMIN_SECRET
+# Set a custom SECRET_KEY and ADMIN_PASSWORD
 ```
 
 *   **Launch with Docker Compose:**
@@ -115,7 +115,7 @@ docker-compose up --build -d
 ```
 
 *   **Access the App:** Open your browser to `http://localhost:12348`.
-*   **Superadmin Console:** Visit `http://localhost:12348/superadmin?secret=<YOUR_SUPERADMIN_SECRET>`.
+*   **Admin:** Visit `http://localhost:12348/admin` and log in with `ADMIN_PASSWORD`.
 
 ---
 
@@ -130,8 +130,8 @@ Keep your data safe with our included utility script:
 
 ## 🛡️ Security & Access Control
 
-*   **Event Admin URLs:** Each event has a unique secret key (`/admin/<uid>?secret=<admin_secret>`). Treat it with care—anyone with this link has administrative control over that event.
-*   **Superadmin Console:** Access to `/superadmin` is governed by `SUPERADMIN_SECRET`. It uses session-based authentication and sanitizes the secret from URL history after login. Individual event admin keys cannot access the superadmin interface.
+*   **One kingdom, fixed links:** players sign up at `/`, the schedule is at `/schedule`, admins manage everything at `/admin`. There is always exactly one active event; starting a new event keeps the previous one under "Previous events".
+*   **Admin login:** `/admin` asks for the shared `ADMIN_PASSWORD` and keeps admins logged in with a signed session cookie (no secrets in URLs). Five wrong attempts block further tries from that address for 15 minutes.
 
 ---
 

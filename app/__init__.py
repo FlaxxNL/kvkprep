@@ -1,17 +1,18 @@
 import csv
+import functools
+import hashlib
 import hmac
 import io
 import json
 import logging
 import mimetypes
 import os
-import secrets
 import sqlite3
 import time
+from datetime import datetime, timedelta, timezone
 from logging.handlers import RotatingFileHandler
 from flask_babel import Babel
 
-import markdown
 from flask import (
     Flask,
     Response,
@@ -30,14 +31,11 @@ from werkzeug.utils import secure_filename
 
 from config import Config
 
-from . import database, logic, player_lookup
+from . import database, logic, player_lookup, ratelimit
 from .logic import (
     format_minutes,
-    generate_short_uid,
     get_ordered_active_days,
-    get_superadmin_metrics,
     research_day_number,
-    validate_custom_slug,
 )
 
 # Ensure .js files are served with the correct MIME type
@@ -91,14 +89,107 @@ def create_app():
     # start with the built-in development secrets, which are in the source code.
     hosted = os.environ.get("RAILWAY_ENVIRONMENT") or os.environ.get("WEBSITE_SITE_NAME")
     if hosted and not (
-        os.environ.get("SECRET_KEY") and os.environ.get("SUPERADMIN_SECRET")
+        os.environ.get("SECRET_KEY")
+        and (os.environ.get("ADMIN_PASSWORD") or os.environ.get("SUPERADMIN_SECRET"))
     ):
         raise RuntimeError(
-            "SECRET_KEY and SUPERADMIN_SECRET must be set as environment variables."
+            "SECRET_KEY and ADMIN_PASSWORD must be set as environment variables."
         )
+    if hosted and len(Config.ADMIN_PASSWORD) < 10:
+        print("WARNING: ADMIN_PASSWORD is shorter than 10 characters; choose a longer one.")
+    # How long an admin stays logged in on a device
+    app.permanent_session_lifetime = timedelta(hours=Config.ADMIN_SESSION_HOURS)
     babel = Babel(app)
     CSRFProtect(app)
     database.init_app(app)
+
+    # ------------------------------------------------------------------
+    # Single-kingdom helpers: there is always exactly one active event.
+    # ------------------------------------------------------------------
+
+    def utcnow():
+        return datetime.now(timezone.utc).replace(tzinfo=None)
+
+    def parse_closes_at(value):
+        """Closing time is stored as UTC text 'YYYY-MM-DDTHH:MM'."""
+        try:
+            return datetime.strptime(str(value)[:16], "%Y-%m-%dT%H:%M")
+        except (TypeError, ValueError):
+            return None
+
+    def get_active_event(db):
+        db.row_factory = sqlite3.Row
+        uid = database.get_setting(db, "active_event_uid")
+        event = None
+        if uid:
+            event = db.execute("SELECT * FROM events WHERE uid = ?", (uid,)).fetchone()
+        if event is None:
+            uid = database.ensure_active_event(db)
+            event = db.execute("SELECT * FROM events WHERE uid = ?", (uid,)).fetchone()
+        return event
+
+    def registration_open(event):
+        """Open unless switched off by an admin or past the closing time."""
+        if event["is_open"] == 0:
+            return False
+        closes = parse_closes_at(event["closes_at"]) if event["closes_at"] else None
+        return closes is None or utcnow() < closes
+
+    def event_view(event):
+        """The event as a plain dict for the templates."""
+        closes = parse_closes_at(event["closes_at"]) if event["closes_at"] else None
+        return {
+            "uid": event["uid"],
+            "name": event["name"],
+            "active_days": json.loads(event["active_days"]),
+            "server_id": event["server_id"],
+            "slot_count": event["slot_count"] or 49,
+            "switched_on": event["is_open"] != 0,
+            "is_open": registration_open(event),
+            "closes_at": closes.strftime("%Y-%m-%dT%H:%M") if closes else None,
+        }
+
+    # ------------------------------------------------------------------
+    # Admin login: one shared password, kept in a signed session cookie.
+    # ------------------------------------------------------------------
+
+    def client_ip():
+        """The visitor's IP address, used for the brakes on logins and lookups."""
+        if os.environ.get("RAILWAY_ENVIRONMENT"):
+            # Railway's edge overwrites X-Real-IP with the address it sees. The
+            # last X-Forwarded-For hop can be one of Railway's own proxies, which
+            # would make every visitor look like the same address.
+            real_ip = (request.headers.get("X-Real-IP") or "").strip()
+            if real_ip:
+                return real_ip[:64]
+        return request.remote_addr or "unknown"
+
+    def admin_fingerprint():
+        # Changes when the password or SECRET_KEY changes, which logs everyone out.
+        raw = f"{app.config.get('SECRET_KEY')}|{Config.ADMIN_PASSWORD}"
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
+
+    def is_admin():
+        token = session.get("admin")
+        return bool(token) and hmac.compare_digest(str(token), admin_fingerprint())
+
+    def admin_required(view):
+        """Require a logged-in admin and hand the active event's uid to the view."""
+
+        @functools.wraps(view)
+        def wrapped(**kwargs):
+            if not is_admin():
+                return redirect(url_for("admin_login"))
+            event = get_active_event(database.get_db())
+            return view(event_uid=event["uid"], **kwargs)
+
+        return wrapped
+
+    def mightpulse_budget(db, cost=1):
+        """Reserve `cost` MightPulse requests; False when our own brake says no."""
+        if not ratelimit.hit(db, "mp-min", Config.MIGHTPULSE_MAX_PER_MINUTE, 60, cost):
+            return False
+        return ratelimit.hit(db, "mp-day", Config.MIGHTPULSE_MAX_PER_DAY, 86400, cost)
 
     SUPPORTED_LANGUAGES = {
         "en": "English",
@@ -170,6 +261,17 @@ def create_app():
             "pf_found": "Success!",
             "pf_not_found": "Not found, enter your name yourself",
             "pf_lookup_unavailable": "Lookup unavailable",
+            "reg_closes": "Registration closes",
+            "reg_your_time": "your time",
+            "reg_time_left": "left",
+            "view_schedule": "View the schedule",
+            "closed_title": "Registration is closed",
+            "closed_text": "Sign-ups for this event are closed. You can still view the schedule.",
+            "submitted_title": "Your registration has been received!",
+            "submitted_thanks": "Thank you",
+            "submitted_days": "You signed up for:",
+            "submitted_change": "Made a mistake? Fill in the form again: your new entry replaces the old one.",
+            "submitted_change_btn": "Change my registration",
         },
 
         "tr": {
@@ -301,6 +403,17 @@ def create_app():
             "pf_found": "Gevonden!",
             "pf_not_found": "Niet gevonden, vul je naam zelf in",
             "pf_lookup_unavailable": "Opzoeken niet beschikbaar",
+            "reg_closes": "Inschrijving sluit",
+            "reg_your_time": "jouw tijd",
+            "reg_time_left": "te gaan",
+            "view_schedule": "Bekijk het rooster",
+            "closed_title": "Inschrijving is gesloten",
+            "closed_text": "Inschrijven voor dit event kan niet meer. Je kunt het rooster nog wel bekijken.",
+            "submitted_title": "Je inschrijving is ontvangen!",
+            "submitted_thanks": "Bedankt",
+            "submitted_days": "Je hebt je ingeschreven voor:",
+            "submitted_change": "Foutje gemaakt? Vul het formulier opnieuw in: je nieuwe inschrijving vervangt de oude.",
+            "submitted_change_btn": "Inschrijving wijzigen",
             "pf_alliance": "Alliantie",
             "pf_alliance_ph": "bijv. KVK",
             "pf_screenshot": "Screenshot rugzak (optioneel)",
@@ -730,16 +843,7 @@ def create_app():
     def inject_global_config():
         slot_count = 49
         try:
-            event_uid = (
-                request.view_args.get("event_uid") if request.view_args else None
-            )
-            if event_uid:
-                db = database.get_db()
-                row = db.execute(
-                    "SELECT slot_count FROM events WHERE uid = ?", (event_uid,)
-                ).fetchone()
-                if row and row[0] is not None:
-                    slot_count = row[0]
+            slot_count = get_active_event(database.get_db())["slot_count"] or 49
         except (RuntimeError, Exception):  # noqa: BLE001, S110
             pass
 
@@ -754,8 +858,7 @@ def create_app():
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["X-Content-Type-Options"] = "nosniff"
         # same-origin: the browser sends the Referer only to this site (needed for
-        # Flask-WTF's CSRF check over HTTPS) and never to external sites, so the
-        # admin secret in the URL does not leak.
+        # Flask-WTF's CSRF check over HTTPS) and never to external sites.
         response.headers["Referrer-Policy"] = "same-origin"
         response.headers["Strict-Transport-Security"] = (
             "max-age=31536000; includeSubDomains"
@@ -770,34 +873,25 @@ def create_app():
         response.headers["Content-Security-Policy"] = csp
         return response
 
+    # ------------------------------------------------------------------
+    # Public pages. Fixed links: / (sign up), /schedule, /admin
+    # ------------------------------------------------------------------
+
     @app.route("/")
     def index():
-        return render_template("index.html")
+        event = event_view(get_active_event(database.get_db()))
+        if not event["is_open"]:
+            return render_template("closed.html", event=event)
+        return render_template(
+            "player_form.html",
+            event=event,
+            active_days=get_ordered_active_days(event["active_days"]),
+            server_now_ms=int(time.time() * 1000),
+        )
 
     @app.route("/lola")
     def lola():
         return render_template("lola.html")
-
-    @app.route("/guide")
-    def guide():
-        try:
-            with open("README.md", "r", encoding="utf-8") as f:
-                lines = f.readlines()
-
-            # Filter out technical badges for the in-app guide
-            filtered_lines = [
-                line for line in lines if not line.strip().startswith("[![")
-            ]
-            content = "".join(filtered_lines)
-
-            # Replace local file paths with web-accessible static paths for the in-app guide
-            content = content.replace("app/static/images/", "/static/images/")
-            html_content = markdown.markdown(
-                content, extensions=["extra", "toc", "fenced_code"]
-            )
-            return render_template("guide.html", content=html_content)
-        except FileNotFoundError:
-            return "Guide not found", 404
 
     @app.route("/favicon.ico")
     def favicon():
@@ -807,121 +901,13 @@ def create_app():
             mimetype="image/svg+xml",
         )
 
-    @app.route("/create-event")
-    def create_event_form():
-        return render_template("create_event.html")
-
-    @app.route("/create", methods=["POST"])
-    @app.route("/create-event", methods=["POST"])
-    def create_event():
-        event_name = request.form.get("event_name", "").strip()
-        if not event_name:
-            event_name = "Untitled Event"
-
-        try:
-            slot_count = int(request.form.get("slot_count", "49"))
-            if slot_count not in [48, 49]:
-                slot_count = 49
-        except ValueError:
-            slot_count = 49
-
+    @app.route("/schedule")
+    def schedule():
         db = database.get_db()
-
-        # Handle custom slug or auto-generated short UID
-        custom_slug = request.form.get("custom_slug", "").strip()
-        if custom_slug:
-            is_valid, err_msg = validate_custom_slug(custom_slug, db)
-            if not is_valid:
-                return err_msg, 400
-            uid = custom_slug
-        else:
-            # Generate unique short UID with collision check
-            while True:
-                candidate_uid = generate_short_uid(8)
-                exists = db.execute(
-                    "SELECT 1 FROM events WHERE uid = ?", (candidate_uid,)
-                ).fetchone()
-                if not exists:
-                    uid = candidate_uid
-                    break
-
-        admin_secret = secrets.token_urlsafe(16)
-
-        # Fixed KvK layout: day 1 construction, day 2 research, day 4 training,
-        # day 5 combo (construction + research, scored as the sum of both).
-        active_days = {
-            "construction": True,
-            "training": True,
-            "research": True,
-            "research_day": 2,
-            "combo": True,
-        }
-
-        raw_server_id = request.form.get("server_id", "").strip()
-        server_id = None
-        if raw_server_id:
-            try:
-                parsed_id = int(raw_server_id)
-                if parsed_id > 0:
-                    server_id = parsed_id
-            except ValueError:
-                server_id = None
-
-        db.execute(
-            "INSERT INTO events (uid, name, active_days, admin_secret, slot_count, server_id) VALUES (?, ?, ?, ?, ?, ?)",
-            (
-                uid,
-                event_name,
-                json.dumps(active_days),
-                admin_secret,
-                slot_count,
-                server_id,
-            ),
-        )
-        db.commit()
-
-        return redirect(url_for("success", event_uid=uid, secret=admin_secret))
-
-    @app.route("/success/<event_uid>")
-    def success(event_uid):
-        secret = request.args.get("secret")
-
-        player_url = url_for("player_form", event_uid=event_uid, _external=True)
-        admin_url = url_for(
-            "admin_dashboard", event_uid=event_uid, secret=secret, _external=True
-        )
-        finalized_url = url_for(
-            "locked_appointments", event_uid=event_uid, _external=True
-        )
-
-        return render_template(
-            "success.html",
-            player_url=player_url,
-            admin_url=admin_url,
-            finalized_url=finalized_url,
-        )
-
-    @app.route("/event/<event_uid>/finalized")
-    def locked_appointments(event_uid):
-        db = database.get_db()
-        db.row_factory = sqlite3.Row
-        event = db.execute(
-            "SELECT * FROM events WHERE uid = ?", (event_uid,)
-        ).fetchone()
-
-        if event is None:
-            return "Event not found", 404
-
-        active_days_config = json.loads(event["active_days"])
-        active_days = get_ordered_active_days(active_days_config)
-
-        # Create a dictionary from the database row for the template
-        event_dict = {
-            "uid": event["uid"],
-            "name": event["name"],
-            "active_days": active_days_config,
-            "server_id": event["server_id"],
-        }
+        event = get_active_event(db)
+        event_uid = event["uid"]
+        event_dict = event_view(event)
+        active_days = get_ordered_active_days(event_dict["active_days"])
 
         # Fetch all assignments
         assignments_raw = db.execute(
@@ -960,34 +946,18 @@ def create_app():
             assignments=all_assignments,
         )
 
-    @app.route("/event/<event_uid>")
-    def player_form(event_uid):
+    @app.route("/submit", methods=["POST"])
+    @app.route("/event/<legacy_uid>/submit", methods=["POST"])
+    def submit(legacy_uid=None):
         db = database.get_db()
-        # Use a dictionary cursor for easier row access
-        db.row_factory = sqlite3.Row
-        event_cursor = db.execute("SELECT * FROM events WHERE uid = ?", (event_uid,))
-        event = event_cursor.fetchone()
+        event = get_active_event(db)
+        event_uid = event["uid"]
+        if legacy_uid is not None and legacy_uid != event_uid:
+            # Form of an event that is no longer the active one
+            return redirect(url_for("index"))
+        if not registration_open(event):
+            return render_template("closed.html", event=event_view(event)), 403
 
-        if event is None:
-            return "Event not found", 404
-
-        active_days_config = json.loads(event["active_days"])
-        active_days = get_ordered_active_days(active_days_config)
-        # Create a dictionary from the database row
-        event_dict = {
-            "uid": event["uid"],
-            "name": event["name"],
-            "active_days": active_days_config,
-            "server_id": event["server_id"],
-        }
-
-        return render_template(
-            "player_form.html", event=event_dict, active_days=active_days
-        )
-
-    @app.route("/event/<event_uid>/submit", methods=["POST"])
-    def submit(event_uid):
-        db = database.get_db()
         player_id = request.form.get("player_id", "").strip()
         player_name = request.form.get("player_name", "").strip()
         alliance_name = request.form.get("alliance_name", "").strip()
@@ -1172,43 +1142,250 @@ def create_app():
                 ),
             )
 
+        registered = {
+            row[0]
+            for row in db.execute(
+                "SELECT day_type FROM submissions WHERE event_uid = ? AND player_id = ?",
+                (event_uid, player_id),
+            ).fetchall()
+        }
+        if not registered:
+            # Nothing usable was sent: keep whatever the player had registered before.
+            db.rollback()
+            return (
+                "Please enter resources and select at least one time slot for at least one day.",
+                400,
+            )
+
         db.commit()
 
-        return redirect(url_for("submission_success", event_uid=event_uid))
+        ordered_days = get_ordered_active_days(json.loads(event["active_days"]))
+        session["last_submission"] = {
+            "name": player_name[:60],
+            "days": [day for day in ordered_days if day in registered],
+        }
+        return redirect(url_for("submitted"))
 
-    @app.route("/submission-success/<event_uid>")
-    def submission_success(event_uid):
-        return redirect(url_for("public_schedule", event_uid=event_uid))
+    @app.route("/submitted")
+    def submitted():
+        info = session.get("last_submission")
+        if not isinstance(info, dict):
+            return redirect(url_for("index"))
+        event = event_view(get_active_event(database.get_db()))
+        return render_template(
+            "submitted.html",
+            event=event,
+            player_name=info.get("name", ""),
+            days=info.get("days", []),
+        )
 
+    # Old links (from before the single-kingdom rebuild) keep working.
+    @app.route("/event/<legacy_uid>")
+    @app.route("/success/<legacy_uid>")
     @app.route("/submission-success")
-    def submission_success_legacy():
+    @app.route("/submission-success/<legacy_uid>")
+    @app.route("/create-event")
+    @app.route("/guide")
+    def legacy_home(legacy_uid=None):
         return redirect(url_for("index"))
 
-    @app.route("/admin/<event_uid>")
+    @app.route("/schedule/")
+    @app.route("/event/<legacy_uid>/schedule")
+    @app.route("/event/<legacy_uid>/finalized")
+    def legacy_schedule(legacy_uid=None):
+        return redirect(url_for("schedule"))
+
+    @app.route("/admin/")
+    @app.route("/superadmin")
+    @app.route("/admin/<legacy_uid>")
+    def legacy_admin(legacy_uid=None):
+        return redirect(url_for("admin_dashboard"))
+
+    # ------------------------------------------------------------------
+    # Admin: login, event settings, starting a new event
+    # ------------------------------------------------------------------
+
+    LOGIN_MAX_FAILURES = 5
+    LOGIN_WINDOW = 15 * 60
+
+    @app.route("/admin/login", methods=["GET", "POST"])
+    def admin_login():
+        if is_admin():
+            return redirect(url_for("admin_dashboard"))
+        error = None
+        status = 200
+        if request.method == "POST":
+            db = database.get_db()
+            ip = client_ip()
+            key = f"login:{ip}"
+            if ratelimit.remaining(db, key, LOGIN_MAX_FAILURES, LOGIN_WINDOW) <= 0:
+                error = "Too many failed attempts. Try again in 15 minutes."
+                status = 429
+            else:
+                password = request.form.get("password", "")
+                if hmac.compare_digest(
+                    password.encode("utf-8"), Config.ADMIN_PASSWORD.encode("utf-8")
+                ):
+                    session["admin"] = admin_fingerprint()
+                    session.permanent = True
+                    app.audit_logger.info(f"ADMIN: Login from {ip}")
+                    return redirect(url_for("admin_dashboard"))
+                ratelimit.hit(db, key, LOGIN_MAX_FAILURES, LOGIN_WINDOW)
+                app.audit_logger.warning(f"ADMIN: Failed login from {ip}")
+                error = "Wrong password."
+                status = 401
+        return render_template("admin_login.html", error=error), status
+
+    @app.route("/admin/logout", methods=["POST"])
+    def admin_logout():
+        session.pop("admin", None)
+        return redirect(url_for("index"))
+
+    @app.route("/admin/settings", methods=["POST"])
+    @admin_required
+    def admin_settings(event_uid):
+        db = database.get_db()
+        name = request.form.get("event_name", "").strip()[:80]
+        if not name:
+            flash("The event name cannot be empty.", "error")
+            return redirect(url_for("admin_dashboard"))
+
+        server_id = None
+        raw_server_id = request.form.get("server_id", "").strip()
+        if raw_server_id.isdigit() and int(raw_server_id) > 0:
+            server_id = int(raw_server_id)
+
+        is_open = 1 if request.form.get("registration") == "open" else 0
+
+        closes_at = None
+        raw_closes = request.form.get("closes_at", "").strip()
+        if raw_closes:
+            parsed = parse_closes_at(raw_closes)
+            if parsed is None:
+                flash("The closing time is not a valid date and time.", "error")
+                return redirect(url_for("admin_dashboard"))
+            if is_open and parsed <= utcnow():
+                flash(
+                    "The closing time is in the past. Pick a later time or clear it to keep registration open.",
+                    "error",
+                )
+                return redirect(url_for("admin_dashboard"))
+            closes_at = parsed.strftime("%Y-%m-%dT%H:%M")
+
+        db.execute(
+            "UPDATE events SET name = ?, server_id = ?, is_open = ?, closes_at = ? WHERE uid = ?",
+            (name, server_id, is_open, closes_at, event_uid),
+        )
+        db.commit()
+        app.audit_logger.info(
+            f"ADMIN: Settings saved for event {event_uid}: name={name!r}, "
+            f"registration={'open' if is_open else 'closed'}, closes_at={closes_at}"
+        )
+        flash("Settings saved.", "success")
+        return redirect(url_for("admin_dashboard"))
+
+    @app.route("/admin/new_event", methods=["POST"])
+    @admin_required
+    def admin_new_event(event_uid):
+        db = database.get_db()
+        name = request.form.get("event_name", "").strip()[:80] or "KvK Prep"
+        slot_count = 49 if request.form.get("slot_count") == "49" else 48
+        is_open = 1 if request.form.get("open_now") == "1" else 0
+        previous = db.execute(
+            "SELECT server_id FROM events WHERE uid = ?", (event_uid,)
+        ).fetchone()
+        new_uid = database.create_event(
+            db,
+            name,
+            slot_count=slot_count,
+            server_id=previous["server_id"] if previous else None,
+            is_open=is_open,
+        )
+        database.set_setting(db, "active_event_uid", new_uid)
+        db.commit()
+        app.audit_logger.info(
+            f"ADMIN: New event {new_uid} ({name!r}) started; previous event {event_uid} kept"
+        )
+        flash(
+            f'New event "{name}" started with an empty sign-up list. '
+            'The previous event is kept under "Previous events".',
+            "success",
+        )
+        return redirect(url_for("admin_dashboard"))
+
+    @app.route("/admin/activate_event", methods=["POST"])
+    @admin_required
+    def admin_activate_event(event_uid):
+        db = database.get_db()
+        uid = request.form.get("uid", "")
+        row = db.execute("SELECT uid, name FROM events WHERE uid = ?", (uid,)).fetchone()
+        if row is None:
+            flash("Event not found.", "error")
+            return redirect(url_for("admin_dashboard"))
+        database.set_setting(db, "active_event_uid", row["uid"])
+        db.commit()
+        app.audit_logger.info(
+            f"ADMIN: Event {row['uid']} made active (was {event_uid})"
+        )
+        flash(f'"{row["name"]}" is now the active event.', "success")
+        return redirect(url_for("admin_dashboard"))
+
+    @app.route("/admin/delete_event", methods=["POST"])
+    @admin_required
+    def admin_delete_event(event_uid):
+        db = database.get_db()
+        uid = request.form.get("uid", "")
+        if uid == event_uid:
+            flash("The active event cannot be deleted.", "error")
+            return redirect(url_for("admin_dashboard"))
+        row = db.execute("SELECT uid, name FROM events WHERE uid = ?", (uid,)).fetchone()
+        if row is None:
+            flash("Event not found.", "error")
+            return redirect(url_for("admin_dashboard"))
+
+        # Uploaded screenshots of this event, to remove from disk afterwards
+        screenshots = [
+            r["backpack_url"]
+            for r in db.execute(
+                "SELECT DISTINCT backpack_url FROM submissions WHERE event_uid = ? AND backpack_url IS NOT NULL",
+                (uid,),
+            ).fetchall()
+        ]
+        db.execute("DELETE FROM assignments WHERE event_uid = ?", (uid,))
+        db.execute("DELETE FROM submissions WHERE event_uid = ?", (uid,))
+        db.execute("DELETE FROM events WHERE uid = ?", (uid,))
+        db.commit()
+
+        upload_dir = os.path.join(app.static_folder, "uploads")
+        for url in screenshots:
+            filename = secure_filename(os.path.basename(str(url)))
+            if filename:
+                try:
+                    os.remove(os.path.join(upload_dir, filename))
+                except OSError:
+                    pass
+
+        app.audit_logger.info(f"ADMIN: Event {uid} ({row['name']!r}) deleted permanently")
+        flash(f'Event "{row["name"]}" was deleted.', "success")
+        return redirect(url_for("admin_dashboard"))
+
+    @app.route("/admin")
+    @admin_required
     def admin_dashboard(event_uid):
         db = database.get_db()
         db.row_factory = sqlite3.Row
 
-        secret = request.args.get("secret")
         event = db.execute(
             "SELECT * FROM events WHERE uid = ?", (event_uid,)
         ).fetchone()
 
         if event is None:
             return "Event not found", 404
-        if not secret or not hmac.compare_digest(event["admin_secret"], secret):
-            return "Forbidden", 403
 
         active_days_config = json.loads(event["active_days"])
         active_days = get_ordered_active_days(active_days_config)
 
-        # Create a dictionary from the database row for the template
-        event_dict = {
-            "uid": event["uid"],
-            "name": event["name"],
-            "active_days": active_days_config,
-            "server_id": event["server_id"],
-        }
+        event_dict = event_view(event)
 
         # 1. Group submissions by day_type
         submissions_raw = db.execute(
@@ -1375,10 +1552,26 @@ def create_app():
             alliance_summary[day] = day_summary
 
         # Generate URLs for the admin dashboard links
-        player_url = url_for("player_form", event_uid=event_uid, _external=True)
-        finalized_url = url_for(
-            "locked_appointments", event_uid=event_uid, _external=True
-        )
+        player_url = url_for("index", _external=True)
+        finalized_url = url_for("schedule", _external=True)
+
+        # Other events still in the database (previous events)
+        other_events = [
+            dict(row)
+            for row in db.execute(
+                """
+                SELECT e.uid, e.name, e.created_at,
+                       (SELECT COUNT(DISTINCT s.player_id) FROM submissions s
+                         WHERE s.event_uid = e.uid) AS players
+                  FROM events e WHERE e.uid != ? ORDER BY e.id DESC
+                """,
+                (event_uid,),
+            ).fetchall()
+        ]
+        player_count = db.execute(
+            "SELECT COUNT(DISTINCT player_id) FROM submissions WHERE event_uid = ?",
+            (event_uid,),
+        ).fetchone()[0]
 
         return render_template(
             "admin_dashboard.html",
@@ -1388,7 +1581,8 @@ def create_app():
             assignments=rich_assignments,
             assignments_by_sub_id=assignments_by_sub_id,
             available_slots=available_slots,
-            secret=secret,
+            other_events=other_events,
+            player_count=player_count,
             slot_density=slot_density,
             slot_players=slot_players,
             max_density=max_density,
@@ -1397,48 +1591,9 @@ def create_app():
             finalized_url=finalized_url,
         )
 
-    @app.route("/event/<event_uid>/schedule")
-    def public_schedule(event_uid):
-        db = database.get_db()
-        db.row_factory = sqlite3.Row
-        event = db.execute(
-            "SELECT * FROM events WHERE uid = ?", (event_uid,)
-        ).fetchone()
-
-        if event is None:
-            return "Event not found", 404
-
-        active_days_config = json.loads(event["active_days"])
-        active_days = get_ordered_active_days(active_days_config)
-
-        # Create a dictionary from the database row for the template
-        event_dict = {
-            "uid": event["uid"],
-            "name": event["name"],
-            "active_days": active_days_config,
-            "server_id": event["server_id"],
-        }
-
-        assignments_raw = db.execute(
-            "SELECT * FROM assignments WHERE event_uid = ?", (event_uid,)
-        ).fetchall()
-
-        # Group assignments by day_type
-        assignments = {day: {} for day in active_days}
-        for a in assignments_raw:
-            if a["day_type"] in assignments:
-                assignments[a["day_type"]][a["slot_index"]] = a
-
-        return render_template(
-            "public_schedule.html",
-            event=event_dict,
-            active_days=active_days,
-            assignments=assignments,
-        )
-
-    @app.route("/admin/<event_uid>/manual_assign", methods=["POST"])
+    @app.route("/admin/manual_assign", methods=["POST"])
+    @admin_required
     def manual_assign(event_uid):
-        secret = request.form.get("secret")
         db = database.get_db()
         db.row_factory = sqlite3.Row
         event = db.execute(
@@ -1446,15 +1601,13 @@ def create_app():
         ).fetchone()
         if event is None:
             return "Event not found", 404
-        if not secret or not hmac.compare_digest(event["admin_secret"], secret):
-            return "Forbidden", 403
 
         submission_id = request.form.get("submission_id")
         slot_index = request.form.get("slot_index")
 
         if not slot_index:  # Don't do anything if the slot is empty
             return redirect(
-                url_for("admin_dashboard", event_uid=event_uid, secret=secret)
+                url_for("admin_dashboard")
             )
 
         try:
@@ -1514,11 +1667,11 @@ def create_app():
 
         db.commit()
 
-        return redirect(url_for("admin_dashboard", event_uid=event_uid, secret=secret))
+        return redirect(url_for("admin_dashboard"))
 
-    @app.route("/admin/<event_uid>/distribute", methods=["POST"])
+    @app.route("/admin/distribute", methods=["POST"])
+    @admin_required
     def distribute(event_uid):
-        secret = request.form.get("secret")
         db = database.get_db()
         db.row_factory = sqlite3.Row
         event = db.execute(
@@ -1526,8 +1679,6 @@ def create_app():
         ).fetchone()
         if event is None:
             return "Event not found", 404
-        if not secret or not hmac.compare_digest(event["admin_secret"], secret):
-            return "Forbidden", 403
 
         day_type = request.form.get("day_type")
         app.audit_logger.info(
@@ -1535,11 +1686,11 @@ def create_app():
         )
         logic.run_distribution_algorithm(event_uid, day_type)
 
-        return redirect(url_for("admin_dashboard", event_uid=event_uid, secret=secret))
+        return redirect(url_for("admin_dashboard"))
 
-    @app.route("/admin/<event_uid>/export/<day_type>", methods=["GET"])
+    @app.route("/admin/export/<day_type>", methods=["GET"])
+    @admin_required
     def export_csv(event_uid, day_type):
-        secret = request.args.get("secret")
         db = database.get_db()
         db.row_factory = sqlite3.Row
         event = db.execute(
@@ -1547,8 +1698,6 @@ def create_app():
         ).fetchone()
         if event is None:
             return "Event not found", 404
-        if not secret or not hmac.compare_digest(event["admin_secret"], secret):
-            return "Forbidden", 403
 
         # Fetch locked assignments joined with submissions to get player name
         assignments = db.execute(
@@ -1588,9 +1737,9 @@ def create_app():
             },
         )
 
-    @app.route("/admin/<event_uid>/export_submissions", methods=["GET"])
+    @app.route("/admin/export_submissions", methods=["GET"])
+    @admin_required
     def export_submissions(event_uid):
-        secret = request.args.get("secret")
         db = database.get_db()
         db.row_factory = sqlite3.Row
         event = db.execute(
@@ -1598,8 +1747,6 @@ def create_app():
         ).fetchone()
         if event is None:
             return "Event not found", 404
-        if not secret or not hmac.compare_digest(event["admin_secret"], secret):
-            return "Forbidden", 403
 
         submissions = db.execute(
             """
@@ -1642,9 +1789,9 @@ def create_app():
             headers={"Content-Disposition": f"attachment; filename={filename}"},
         )
 
-    @app.route("/admin/<event_uid>/import_submissions", methods=["POST"])
+    @app.route("/admin/import_submissions", methods=["POST"])
+    @admin_required
     def import_submissions(event_uid):
-        secret = request.form.get("secret")
         db = database.get_db()
         db.row_factory = sqlite3.Row
         event = db.execute(
@@ -1652,14 +1799,12 @@ def create_app():
         ).fetchone()
         if event is None:
             return "Event not found", 404
-        if not secret or not hmac.compare_digest(event["admin_secret"], secret):
-            return "Forbidden", 403
 
         file = request.files.get("submissions_file")
         if not file or file.filename == "":
             flash("No file selected.", "error")
             return redirect(
-                url_for("admin_dashboard", event_uid=event_uid, secret=secret)
+                url_for("admin_dashboard")
             )
 
         try:
@@ -1667,7 +1812,7 @@ def create_app():
         except Exception:  # noqa: BLE001
             flash("Invalid file format. Please upload a valid JSON file.", "error")
             return redirect(
-                url_for("admin_dashboard", event_uid=event_uid, secret=secret)
+                url_for("admin_dashboard")
             )
 
         if not isinstance(data, list):
@@ -1676,7 +1821,7 @@ def create_app():
                 "error",
             )
             return redirect(
-                url_for("admin_dashboard", event_uid=event_uid, secret=secret)
+                url_for("admin_dashboard")
             )
 
         required_fields = [
@@ -1691,7 +1836,7 @@ def create_app():
             if not isinstance(item, dict):
                 flash(f"Item at index {idx} is not a valid submission object.", "error")
                 return redirect(
-                    url_for("admin_dashboard", event_uid=event_uid, secret=secret)
+                    url_for("admin_dashboard")
                 )
             for field in required_fields:
                 if field not in item:
@@ -1700,7 +1845,7 @@ def create_app():
                         "error",
                     )
                     return redirect(
-                        url_for("admin_dashboard", event_uid=event_uid, secret=secret)
+                        url_for("admin_dashboard")
                     )
 
             # Validate resources can be parsed to float, convert and save as float
@@ -1709,7 +1854,7 @@ def create_app():
             except (ValueError, TypeError):
                 flash("Must be a number.", "error")
                 return redirect(
-                    url_for("admin_dashboard", event_uid=event_uid, secret=secret)
+                    url_for("admin_dashboard")
                 )
 
             # Validate and normalize feasible_slots to JSON string of list of integers
@@ -1720,19 +1865,19 @@ def create_app():
                 except Exception:  # noqa: BLE001
                     flash("feasible_slots must be a list.", "error")
                     return redirect(
-                        url_for("admin_dashboard", event_uid=event_uid, secret=secret)
+                        url_for("admin_dashboard")
                     )
             if not isinstance(fs_val, list):
                 flash("feasible_slots must be a list.", "error")
                 return redirect(
-                    url_for("admin_dashboard", event_uid=event_uid, secret=secret)
+                    url_for("admin_dashboard")
                 )
             try:
                 fs_val = [int(x) for x in fs_val]
             except (ValueError, TypeError):
                 flash("feasible_slots must be a list of integers.", "error")
                 return redirect(
-                    url_for("admin_dashboard", event_uid=event_uid, secret=secret)
+                    url_for("admin_dashboard")
                 )
             item["feasible_slots"] = json.dumps(fs_val)
 
@@ -1744,12 +1889,12 @@ def create_app():
                 except Exception:  # noqa: BLE001
                     flash("raw_data must be a JSON object.", "error")
                     return redirect(
-                        url_for("admin_dashboard", event_uid=event_uid, secret=secret)
+                        url_for("admin_dashboard")
                     )
             if not isinstance(rd_val, dict):
                 flash("raw_data must be a JSON object.", "error")
                 return redirect(
-                    url_for("admin_dashboard", event_uid=event_uid, secret=secret)
+                    url_for("admin_dashboard")
                 )
             item["raw_data"] = json.dumps(rd_val)
 
@@ -1815,11 +1960,11 @@ def create_app():
             "success",
         )
 
-        return redirect(url_for("admin_dashboard", event_uid=event_uid, secret=secret))
+        return redirect(url_for("admin_dashboard"))
 
-    @app.route("/admin/<event_uid>/confirm", methods=["POST"])
+    @app.route("/admin/confirm", methods=["POST"])
+    @admin_required
     def confirm(event_uid):
-        secret = request.form.get("secret")
         db = database.get_db()
         db.row_factory = sqlite3.Row
         event = db.execute(
@@ -1827,8 +1972,6 @@ def create_app():
         ).fetchone()
         if event is None:
             return "Event not found", 404
-        if not secret or not hmac.compare_digest(event["admin_secret"], secret):
-            return "Forbidden", 403
 
         slot_index = request.form.get("slot_index")
         day_type = request.form.get("day_type")
@@ -1856,11 +1999,11 @@ def create_app():
 
         db.commit()
 
-        return redirect(url_for("admin_dashboard", event_uid=event_uid, secret=secret))
+        return redirect(url_for("admin_dashboard"))
 
-    @app.route("/admin/<event_uid>/unlock", methods=["POST"])
+    @app.route("/admin/unlock", methods=["POST"])
+    @admin_required
     def unlock(event_uid):
-        secret = request.form.get("secret")
         db = database.get_db()
         db.row_factory = sqlite3.Row
         event = db.execute(
@@ -1868,8 +2011,6 @@ def create_app():
         ).fetchone()
         if event is None:
             return "Event not found", 404
-        if not secret or not hmac.compare_digest(event["admin_secret"], secret):
-            return "Forbidden", 403
 
         slot_index = request.form.get("slot_index")
         day_type = request.form.get("day_type")
@@ -1897,11 +2038,11 @@ def create_app():
 
         db.commit()
 
-        return redirect(url_for("admin_dashboard", event_uid=event_uid, secret=secret))
+        return redirect(url_for("admin_dashboard"))
 
-    @app.route("/admin/<event_uid>/delete", methods=["POST"])
+    @app.route("/admin/delete", methods=["POST"])
+    @admin_required
     def delete(event_uid):
-        secret = request.form.get("secret")
         db = database.get_db()
         db.row_factory = sqlite3.Row
         event = db.execute(
@@ -1909,8 +2050,6 @@ def create_app():
         ).fetchone()
         if event is None:
             return "Event not found", 404
-        if not secret or not hmac.compare_digest(event["admin_secret"], secret):
-            return "Forbidden", 403
 
         submission_id = request.form.get("submission_id")
 
@@ -1918,8 +2057,14 @@ def create_app():
             f"ADMIN: Delete submission {submission_id} in event {event_uid}"
         )
 
-        # Find player_id and day_type from submission_id
-        _, player_id, day_type = submission_id.split("_", 2)
+        # Find player_id and day_type of this submission
+        sub = db.execute(
+            "SELECT player_id, day_type FROM submissions WHERE id = ? AND event_uid = ?",
+            (submission_id, event_uid),
+        ).fetchone()
+        if sub is None:
+            return redirect(url_for("admin_dashboard"))
+        player_id, day_type = sub["player_id"], sub["day_type"]
 
         # First, clear the specific assignment for this player and day
         db.execute(
@@ -1932,7 +2077,7 @@ def create_app():
 
         db.commit()
 
-        return redirect(url_for("admin_dashboard", event_uid=event_uid, secret=secret))
+        return redirect(url_for("admin_dashboard"))
 
     @app.route("/api/proxy/player", methods=["POST"])
     def proxy_player():
@@ -1940,54 +2085,113 @@ def create_app():
         if not player_lookup.lookup_enabled():
             return jsonify({"error": "Lookup not configured"}), 503
         data = request.get_json(silent=True)
-        fid = str((data or {}).get("fid") or "").strip() if isinstance(data, dict) else ""
-        if not fid.isdigit() or len(fid) > 20:
+        fid = str(data.get("fid") or "").strip() if isinstance(data, dict) else ""
+        if not player_lookup.valid_fid(fid):
             return jsonify({"error": "Invalid fid"}), 400
-        info = player_lookup.fetch_player_info(fid)
-        if not info:
-            return jsonify({"error": "Player not found"}), 404
+
+        db = database.get_db()
+        ip = client_ip()
+        if not ratelimit.hit(
+            db, f"lookup-ip:{ip}", Config.LOOKUP_MAX_PER_VISITOR_MINUTE, 60
+        ):
+            return jsonify({"error": "Too many lookups, try again in a minute"}), 429
+
+        info = player_lookup.get_cached(db, fid)
+        if info is None:
+            if not mightpulse_budget(db, 1):
+                app.audit_logger.warning("LOOKUP: own MightPulse brake reached, lookup skipped")
+                return jsonify({"error": "Lookup busy, try again in a minute"}), 429
+            status, info = player_lookup.fetch_one(fid)
+            if status == player_lookup.NOT_FOUND:
+                return jsonify({"error": "Player not found"}), 404
+            if status != player_lookup.OK:
+                return jsonify({"error": "Lookup unavailable"}), 503
+            player_lookup.store_cached(db, fid, info)
         return jsonify(info)
 
-    @app.route("/admin/<event_uid>/refresh_players", methods=["POST"])
+    @app.route("/admin/refresh_players", methods=["POST"])
+    @admin_required
     def refresh_players(event_uid):
-        secret = request.form.get("secret")
         db = database.get_db()
         db.row_factory = sqlite3.Row
-        event = db.execute(
-            "SELECT * FROM events WHERE uid = ?", (event_uid,)
-        ).fetchone()
-        if event is None:
-            return "Event not found", 404
-        if not secret or not hmac.compare_digest(event["admin_secret"], secret):
-            return "Forbidden", 403
-
         if not player_lookup.lookup_enabled():
             flash("Player lookup is not configured (MIGHTPULSE_API_KEY).", "error")
-            return redirect(url_for("admin_dashboard", event_uid=event_uid, secret=secret))
+            return redirect(url_for("admin_dashboard"))
 
-        players = db.execute(
-            "SELECT DISTINCT player_id FROM submissions WHERE event_uid = ?",
-            (event_uid,),
-        ).fetchall()
-        refreshed = 0
-        for p in players[:200]:
-            info = player_lookup.fetch_player_info(p["player_id"])
-            if info and info.get("nickname"):
-                db.execute(
-                    "UPDATE submissions SET player_name = ?, avatar_url = COALESCE(?, avatar_url) WHERE event_uid = ? AND player_id = ?",
-                    (info["nickname"], info.get("avatar_url"), event_uid, p["player_id"]),
-                )
-                refreshed += 1
-        db.commit()
-        app.audit_logger.info(
-            f"ADMIN: Refreshed player data for {refreshed}/{len(players)} players in event {event_uid}"
+        fids = [
+            row["player_id"]
+            for row in db.execute(
+                "SELECT DISTINCT player_id FROM submissions WHERE event_uid = ? ORDER BY player_id",
+                (event_uid,),
+            ).fetchall()
+            if player_lookup.valid_fid(row["player_id"])
+        ]
+
+        # 1. Players looked up in the last 10 minutes cost nothing.
+        results = {}
+        todo = []
+        for fid in fids:
+            cached = player_lookup.get_cached(db, fid)
+            if cached:
+                results[fid] = cached
+            else:
+                todo.append(fid)
+
+        # 2. The rest in one MightPulse call, as far as our own brake allows.
+        room = min(
+            player_lookup.BULK_MAX,
+            ratelimit.remaining(db, "mp-min", Config.MIGHTPULSE_MAX_PER_MINUTE, 60),
+            ratelimit.remaining(db, "mp-day", Config.MIGHTPULSE_MAX_PER_DAY, 86400),
         )
-        flash(f"Refreshed player details for {refreshed} of {len(players)} player(s).", "success")
-        return redirect(url_for("admin_dashboard", event_uid=event_uid, secret=secret))
+        chunk = todo[:room]
+        if chunk and not mightpulse_budget(db, len(chunk)):
+            chunk = []
+        trouble = False
+        if chunk:
+            status, found = player_lookup.fetch_many(chunk)
+            if status == player_lookup.OK and found:
+                for fid, info in found.items():
+                    player_lookup.store_cached(db, fid, info)
+                    results[fid] = info
+            else:
+                # Bulk call failed or returned nothing usable: one by one, with a
+                # time limit so the page cannot hang.
+                started = time.time()
+                failures = 0
+                for fid in chunk:
+                    if time.time() - started > 45 or failures >= 3:
+                        trouble = True
+                        break
+                    status, info = player_lookup.fetch_one(fid)
+                    if status == player_lookup.OK:
+                        player_lookup.store_cached(db, fid, info)
+                        results[fid] = info
+                        failures = 0
+                    elif status == player_lookup.UNAVAILABLE:
+                        failures += 1
+        left = len(todo) - len(chunk)
 
-    @app.route("/admin/<event_uid>/update_alliance", methods=["POST"])
+        for fid, info in results.items():
+            db.execute(
+                "UPDATE submissions SET player_name = ?, avatar_url = COALESCE(?, avatar_url) WHERE event_uid = ? AND player_id = ?",
+                (info["nickname"], info.get("avatar_url"), event_uid, fid),
+            )
+        db.commit()
+
+        app.audit_logger.info(
+            f"ADMIN: Refreshed player data for {len(results)}/{len(fids)} players in event {event_uid}"
+        )
+        message = f"Player details refreshed for {len(results)} of {len(fids)} player(s)."
+        if left > 0:
+            message += f" {left} still to do: click again in a minute."
+        if trouble:
+            message += " MightPulse did not answer for some players; try again later."
+        flash(message, "error" if trouble else "success")
+        return redirect(url_for("admin_dashboard"))
+
+    @app.route("/admin/update_alliance", methods=["POST"])
+    @admin_required
     def update_alliance(event_uid):
-        secret = request.form.get("secret")
         db = database.get_db()
         db.row_factory = sqlite3.Row
         event = db.execute(
@@ -1995,8 +2199,6 @@ def create_app():
         ).fetchone()
         if event is None:
             return "Event not found", 404
-        if not secret or not hmac.compare_digest(event["admin_secret"], secret):
-            return "Forbidden", 403
 
         submission_id = request.form.get("submission_id")
         new_alliance_name = request.form.get("alliance_name").strip()
@@ -2011,11 +2213,11 @@ def create_app():
         )
         db.commit()
 
-        return redirect(url_for("admin_dashboard", event_uid=event_uid, secret=secret))
+        return redirect(url_for("admin_dashboard"))
 
-    @app.route("/admin/<event_uid>/override_resources", methods=["POST"])
+    @app.route("/admin/override_resources", methods=["POST"])
+    @admin_required
     def override_resources(event_uid):
-        secret = request.form.get("secret")
         db = database.get_db()
         db.row_factory = sqlite3.Row
         event = db.execute(
@@ -2023,8 +2225,6 @@ def create_app():
         ).fetchone()
         if event is None:
             return "Event not found", 404
-        if not secret or not hmac.compare_digest(event["admin_secret"], secret):
-            return "Forbidden", 403
 
         submission_id = request.form.get("submission_id")
         submission = db.execute(
@@ -2080,11 +2280,11 @@ def create_app():
         )
         db.commit()
 
-        return redirect(url_for("admin_dashboard", event_uid=event_uid, secret=secret))
+        return redirect(url_for("admin_dashboard"))
 
-    @app.route("/admin/<event_uid>/unset", methods=["POST"])
+    @app.route("/admin/unset", methods=["POST"])
+    @admin_required
     def unset_assignment(event_uid):
-        secret = request.form.get("secret")
         db = database.get_db()
         db.row_factory = sqlite3.Row
         event = db.execute(
@@ -2092,11 +2292,15 @@ def create_app():
         ).fetchone()
         if event is None:
             return "Event not found", 404
-        if not secret or not hmac.compare_digest(event["admin_secret"], secret):
-            return "Forbidden", 403
 
         submission_id = request.form.get("submission_id")
-        _, player_id, day_type = submission_id.split("_", 2)
+        sub = db.execute(
+            "SELECT player_id, day_type FROM submissions WHERE id = ? AND event_uid = ?",
+            (submission_id, event_uid),
+        ).fetchone()
+        if sub is None:
+            return redirect(url_for("admin_dashboard"))
+        player_id, day_type = sub["player_id"], sub["day_type"]
 
         app.audit_logger.info(
             f"ADMIN: Unset assignment for Player {player_id} on day {day_type} in event {event_uid}"
@@ -2116,63 +2320,19 @@ def create_app():
 
         db.commit()
 
-        return redirect(url_for("admin_dashboard", event_uid=event_uid, secret=secret))
+        return redirect(url_for("admin_dashboard"))
 
-    @app.route("/admin/<event_uid>/logs")
+    @app.route("/admin/logs")
+    @admin_required
     def view_logs(event_uid):
-        secret = request.args.get("secret")
-        db = database.get_db()
-        db.row_factory = sqlite3.Row
-        event = db.execute(
-            "SELECT * FROM events WHERE uid = ?", (event_uid,)
-        ).fetchone()
-        if event is None:
-            return "Event not found", 404
-        if not secret or not hmac.compare_digest(event["admin_secret"], secret):
-            return "Forbidden", 403
-
         log_path = os.path.join(app.root_path, "..", "logs", "audit.log")
         if not os.path.exists(log_path):
             return "Log file not found", 404
 
         with open(log_path, "r", encoding="utf-8") as f:
-            all_lines = f.readlines()
-            # Filter lines specifically for this event_uid to enforce tenant isolation
-            matching_lines = [line for line in all_lines if event_uid in line][-1000:]
-            content = "".join(matching_lines)
+            content = "".join(f.readlines()[-1000:])
 
         return Response(content, mimetype="text/plain")
-
-    @app.route("/superadmin")
-    def superadmin():
-        secret = request.args.get("secret")
-        if secret is not None:
-            expected_secret = app.config.get("SUPERADMIN_SECRET", "")
-            if hmac.compare_digest(secret, expected_secret):
-                session["is_superadmin"] = True
-                range_param = request.args.get("range", "all")
-                return redirect(url_for("superadmin", range=range_param))
-            return "Forbidden", 403
-
-        if session.get("is_superadmin") is True:
-            range_param = request.args.get("range", "all")
-            valid_range = range_param if range_param in ("1w", "2w", "4w") else "all"
-            db = database.get_db()
-            metrics = get_superadmin_metrics(db, time_range=valid_range)
-            slot_labels = generate_slot_labels(49)
-            return render_template(
-                "superadmin.html",
-                metrics=metrics,
-                current_range=valid_range,
-                slot_labels=slot_labels,
-            )
-
-        return "Forbidden", 403
-
-    @app.route("/superadmin/logout")
-    def superadmin_logout():
-        session.pop("is_superadmin", None)
-        return redirect(url_for("index"))
 
     return app
 

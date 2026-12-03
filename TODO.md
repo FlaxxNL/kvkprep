@@ -58,13 +58,8 @@ This document outlines the bugs, security vulnerabilities, performance bottlenec
 * **Challenge:** The audit log directory is configured at `os.path.join(app.root_path, "..", "logs")` which translates to `/logs` inside the Docker container. This directory is not mounted as a volume, meaning all admin audit trails disappear on container restart.
 * **Remediation:** Modify the log path to write to `/app/data/logs/audit.log` so it is automatically persisted inside the SQLite data volume.
 
-### [ ] 2.3 Move Hardcoded API Secret to Environment Variables
-* **Location:** [config.py](file:///home/prmohan/projects/kvk-appt/config.py#L14)
-* **Challenge:** The `EXTERNAL_API_SECRET` (`"mN4!pQs6JrYwV9"`) used to generate signatures for the third-party game API is hardcoded directly in the python configuration. If this secret is compromised or changes, it requires a code deploy.
-* **Remediation:** Load the secret from the environment with a default only for development:
-  ```python
-  EXTERNAL_API_SECRET = os.environ.get("EXTERNAL_API_SECRET", "mN4!pQs6JrYwV9")
-  ```
+### [x] 2.3 Move Hardcoded API Secret to Environment Variables
+* **Done:** `EXTERNAL_API_SECRET` was no longer used by any code (the Century Games lookup it signed is gone) and has been removed from `config.py` and `.env.example`. Player lookup now uses `MIGHTPULSE_API_KEY`, read from the environment only.
 
 ### [ ] 2.4 Enforce SQLite Foreign Keys
 * **Location:** [database.py](file:///home/prmohan/projects/kvk-appt/app/database.py#L8)
