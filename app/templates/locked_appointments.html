@@ -120,8 +120,10 @@
 
                             {{ t('Research') }}
                             ({{ t('Day') }}
-                            {{ event.active_days.research_day if event.active_days.research_day else '5' }})
+                            {{ research_day_number(day, event.active_days) }})
 
+                        {% elif day == 'combo' %}
+                            {{ t('Construction') }} + {{ t('Research') }} ({{ t('Day') }} 5)
                         {% else %}
 
                             {{ t(day|capitalize) }}
@@ -155,8 +157,10 @@
 
                             {{ t('Research') }}
                             ({{ t('Day') }}
-                            {{ event.active_days.research_day if event.active_days.research_day else '5' }})
+                            {{ research_day_number(day, event.active_days) }})
 
+                        {% elif day == 'combo' %}
+                            {{ t('Construction') }} + {{ t('Research') }} ({{ t('Day') }} 5)
                         {% else %}
 
                             {{ t(day|capitalize) }}

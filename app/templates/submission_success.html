@@ -121,8 +121,10 @@
                     {% if day == 'research' %}
 
                         Research
-                        (Day {{ event.active_days.research_day if event.active_days.research_day else '5' }})
+                        (Day {{ research_day_number(day, event.active_days) }})
 
+                    {% elif day == 'combo' %}
+                        Construction + Research (Day 5)
                     {% else %}
 
                         {{ day|capitalize }}
@@ -155,8 +157,10 @@
                         {% if day == 'research' %}
 
                             Research
-                            (Day {{ event.active_days.research_day if event.active_days.research_day else '5' }})
+                            (Day {{ research_day_number(day, event.active_days) }})
 
+                        {% elif day == 'combo' %}
+                            Construction + Research (Day 5)
                         {% else %}
 
                             {{ day }}
@@ -343,7 +347,7 @@
         <footer class="mt-8 pb-8 text-center border-t border-kvk-gray-700 pt-8">
 
             <a
-                href="https://github.com/prashmohan/kingdom-appt-planner"
+                href="https://github.com/FlaxxNL/kvkprep"
                 target="_blank"
                 class="text-gray-500 hover:text-kvk-gold transition inline-block"
             >

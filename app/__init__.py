@@ -16,6 +16,7 @@ from flask import (
     Flask,
     Response,
     flash,
+    jsonify,
     redirect,
     render_template,
     request,
@@ -29,12 +30,13 @@ from werkzeug.utils import secure_filename
 
 from config import Config
 
-from . import database, logic
+from . import database, logic, player_lookup
 from .logic import (
     format_minutes,
     generate_short_uid,
     get_ordered_active_days,
     get_superadmin_metrics,
+    research_day_number,
     validate_custom_slug,
 )
 
@@ -161,6 +163,13 @@ def create_app():
             "pf_err_player_name": "Please enter a valid Player Name.",
             "pf_err_no_day": "Please enter resource data for at least one event day.",
             "pf_err_no_slots": "You must select at least one time slot for: ",
+            "pf_optional": "optional",
+            "pf_combo_help": "Construction and research run together on day 5. Your construction and research resources from above are added up. Select time slots only if you want to join day 5.",
+            "pf_err_combo_no_resources": "You selected day 5 time slots, but entered no construction or research resources.",
+            "pf_fetching": "Looking up…",
+            "pf_found": "Success!",
+            "pf_not_found": "Not found, enter your name yourself",
+            "pf_lookup_unavailable": "Lookup unavailable",
         },
 
         "tr": {
@@ -288,6 +297,10 @@ def create_app():
             "pf_player_id_ph": "bijv. 12345678",
             "pf_player_name": "Spelersnaam",
             "pf_player_name_ph": "bijv. KingArthur",
+            "pf_fetching": "Opzoeken…",
+            "pf_found": "Gevonden!",
+            "pf_not_found": "Niet gevonden, vul je naam zelf in",
+            "pf_lookup_unavailable": "Opzoeken niet beschikbaar",
             "pf_alliance": "Alliantie",
             "pf_alliance_ph": "bijv. KVK",
             "pf_screenshot": "Screenshot rugzak (optioneel)",
@@ -708,6 +721,10 @@ def create_app():
     audit_logger.addHandler(audit_handler)
     app.audit_logger = audit_logger
 
+    # Research day number (2 or 5) for templates
+    app.jinja_env.globals["research_day_number"] = research_day_number
+    app.jinja_env.globals["player_lookup_enabled"] = player_lookup.lookup_enabled
+
     # Make the label generator available to all templates
     @app.context_processor
     def inject_global_config():
@@ -757,6 +774,10 @@ def create_app():
     def index():
         return render_template("index.html")
 
+    @app.route("/lola")
+    def lola():
+        return render_template("lola.html")
+
     @app.route("/guide")
     def guide():
         try:
@@ -797,7 +818,6 @@ def create_app():
         if not event_name:
             event_name = "Untitled Event"
 
-        research_day = request.form.get("research_day", "5")
         try:
             slot_count = int(request.form.get("slot_count", "49"))
             if slot_count not in [48, 49]:
@@ -827,11 +847,14 @@ def create_app():
 
         admin_secret = secrets.token_urlsafe(16)
 
+        # Fixed KvK layout: day 1 construction, day 2 research, day 4 training,
+        # day 5 combo (construction + research, scored as the sum of both).
         active_days = {
             "construction": True,
             "training": True,
             "research": True,
-            "research_day": int(research_day),
+            "research_day": 2,
+            "combo": True,
         }
 
         raw_server_id = request.form.get("server_id", "").strip()
@@ -1117,6 +1140,38 @@ def create_app():
                 ),
             )
 
+        # --- Process Combo Submission (day 5: construction + research) ---
+        # Reuses the construction and research resources entered above; the
+        # combo score is the sum of both. Optional: only when slots are picked.
+        feasible_slots = request.form.get("slots-combo", "[]")
+        combo_raw = {
+            "speedups_construction": construction_speedups,
+            "truegold": truegold,
+            "tempered_truegold": tempered_truegold,
+            "speedups_research": research_speedups,
+            "truegold_dust": truegold_dust,
+        }
+        if any(v > 0 for v in combo_raw.values()) and feasible_slots != "[]":
+            day_type = "combo"
+            score = logic.combo_score(combo_raw)
+            submission_id = f"{event_uid}_{player_id}_{day_type}"
+            db.execute(
+                "INSERT INTO submissions (id, event_uid, day_type, player_name, player_id, avatar_url, backpack_url, alliance_name, resources, raw_data, feasible_slots) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    submission_id,
+                    event_uid,
+                    day_type,
+                    player_name,
+                    player_id,
+                    avatar_url,
+                    backpack_url,
+                    alliance_name,
+                    score,
+                    json.dumps(combo_raw),
+                    feasible_slots,
+                ),
+            )
+
         db.commit()
 
         return redirect(url_for("submission_success", event_uid=event_uid))
@@ -1266,6 +1321,23 @@ def create_app():
                         if raw_resources.get("speedups"):
                             parts.append(
                                 f"Speedups: {format_minutes(raw_resources['speedups'])}"
+                            )
+                        if raw_resources.get("truegold_dust"):
+                            parts.append(f"Dust: {raw_resources['truegold_dust']}")
+                    elif day == "combo":
+                        if raw_resources.get("speedups_construction"):
+                            parts.append(
+                                f"Constr. speedups: {format_minutes(raw_resources['speedups_construction'])}"
+                            )
+                        if raw_resources.get("truegold"):
+                            parts.append(f"Truegold: {raw_resources['truegold']}")
+                        if raw_resources.get("tempered_truegold"):
+                            parts.append(
+                                f"Tempered Gold: {raw_resources['tempered_truegold']}"
+                            )
+                        if raw_resources.get("speedups_research"):
+                            parts.append(
+                                f"Research speedups: {format_minutes(raw_resources['speedups_research'])}"
                             )
                         if raw_resources.get("truegold_dust"):
                             parts.append(f"Dust: {raw_resources['truegold_dust']}")
@@ -1862,6 +1934,57 @@ def create_app():
 
         return redirect(url_for("admin_dashboard", event_uid=event_uid, secret=secret))
 
+    @app.route("/api/proxy/player", methods=["POST"])
+    def proxy_player():
+        """Look up a player's name/avatar/alliance server-side (keeps the API key private)."""
+        if not player_lookup.lookup_enabled():
+            return jsonify({"error": "Lookup not configured"}), 503
+        data = request.get_json(silent=True)
+        fid = str((data or {}).get("fid") or "").strip() if isinstance(data, dict) else ""
+        if not fid.isdigit() or len(fid) > 20:
+            return jsonify({"error": "Invalid fid"}), 400
+        info = player_lookup.fetch_player_info(fid)
+        if not info:
+            return jsonify({"error": "Player not found"}), 404
+        return jsonify(info)
+
+    @app.route("/admin/<event_uid>/refresh_players", methods=["POST"])
+    def refresh_players(event_uid):
+        secret = request.form.get("secret")
+        db = database.get_db()
+        db.row_factory = sqlite3.Row
+        event = db.execute(
+            "SELECT * FROM events WHERE uid = ?", (event_uid,)
+        ).fetchone()
+        if event is None:
+            return "Event not found", 404
+        if not secret or not hmac.compare_digest(event["admin_secret"], secret):
+            return "Forbidden", 403
+
+        if not player_lookup.lookup_enabled():
+            flash("Player lookup is not configured (MIGHTPULSE_API_KEY).", "error")
+            return redirect(url_for("admin_dashboard", event_uid=event_uid, secret=secret))
+
+        players = db.execute(
+            "SELECT DISTINCT player_id FROM submissions WHERE event_uid = ?",
+            (event_uid,),
+        ).fetchall()
+        refreshed = 0
+        for p in players[:200]:
+            info = player_lookup.fetch_player_info(p["player_id"])
+            if info and info.get("nickname"):
+                db.execute(
+                    "UPDATE submissions SET player_name = ?, avatar_url = COALESCE(?, avatar_url) WHERE event_uid = ? AND player_id = ?",
+                    (info["nickname"], info.get("avatar_url"), event_uid, p["player_id"]),
+                )
+                refreshed += 1
+        db.commit()
+        app.audit_logger.info(
+            f"ADMIN: Refreshed player data for {refreshed}/{len(players)} players in event {event_uid}"
+        )
+        flash(f"Refreshed player details for {refreshed} of {len(players)} player(s).", "success")
+        return redirect(url_for("admin_dashboard", event_uid=event_uid, secret=secret))
+
     @app.route("/admin/<event_uid>/update_alliance", methods=["POST"])
     def update_alliance(event_uid):
         secret = request.form.get("secret")
@@ -1936,6 +2059,12 @@ def create_app():
                 truegold_dust = int(request.form.get("truegold_dust") or 0)
                 score = (speedups * 30) + (truegold_dust * 1000)
                 raw_data = {"speedups": speedups, "truegold_dust": truegold_dust}
+            elif day_type == "combo":
+                raw_data = {
+                    key: int(request.form.get(key) or 0)
+                    for key in logic.COMBO_RESOURCE_KEYS
+                }
+                score = logic.combo_score(raw_data)
             else:
                 return "Invalid day type", 400
         except ValueError:

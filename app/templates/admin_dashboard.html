@@ -96,6 +96,20 @@
                 <div>
                     <h2 class="text-xl font-bold mb-2 text-gray-100">Global Actions</h2>
                     <div class="flex flex-wrap gap-2 items-center">
+                        {% if player_lookup_enabled() %}
+                        <form action="{{ url_for('refresh_players', event_uid=event.uid) }}" method="POST" class="inline"
+                              onsubmit="return confirm('Refresh names and avatars of all players from MightPulse?');">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <input type="hidden" name="secret" value="{{ secret }}">
+                            <button type="submit" class="bg-kvk-blue text-white font-bold py-2 px-4 rounded-md hover:bg-blue-600 transition duration-300 flex items-center gap-1">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                                </svg>
+                                Refresh Player Data
+                            </button>
+                        </form>
+                        {% endif %}
+
                         <a href="{{ url_for('export_submissions', event_uid=event.uid, secret=secret) }}" 
                            class="bg-kvk-gray-700 text-white font-bold py-2 px-4 rounded-md hover:bg-kvk-gray-600 transition duration-300 flex items-center gap-1 border border-kvk-gray-600">
                             <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-kvk-gold" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -134,7 +148,9 @@
                 {% for day in active_days %}
                 <button class="tab-button whitespace-nowrap py-4 px-1 border-b-2 font-medium text-sm" data-target="tab-{{day}}">
                     {% if day == 'research' %}
-                        Research (Day {{ event.active_days.research_day if event.active_days.research_day else '5' }})
+                        Research (Day {{ research_day_number(day, event.active_days) }})
+                    {% elif day == 'combo' %}
+                        Construction + Research (Day 5)
                     {% else %}
                         {{ day|capitalize }}
                     {% endif %}
@@ -154,7 +170,9 @@
                             Schedule Heatmap: 
                             <span class="capitalize">
                                 {% if day == 'research' %}
-                                    Research (Day {{ event.active_days.research_day if event.active_days.research_day else '5' }})
+                                    Research (Day {{ research_day_number(day, event.active_days) }})
+                                {% elif day == 'combo' %}
+                                    Construction + Research (Day 5)
                                 {% else %}
                                     {{ day }}
                                 {% endif %}
@@ -237,7 +255,9 @@
                             Alliance Impact: 
                             <span class="capitalize">
                                 {% if day == 'research' %}
-                                    Research (Day {{ event.active_days.research_day if event.active_days.research_day else '5' }})
+                                    Research (Day {{ research_day_number(day, event.active_days) }})
+                                {% elif day == 'combo' %}
+                                    Construction + Research (Day 5)
                                 {% else %}
                                     {{ day }}
                                 {% endif %}
@@ -279,7 +299,9 @@
                         Submissions: 
                         <span class="capitalize">
                             {% if day == 'research' %}
-                                Research (Day {{ event.active_days.research_day if event.active_days.research_day else '5' }})
+                                Research (Day {{ research_day_number(day, event.active_days) }})
+                            {% elif day == 'combo' %}
+                                Construction + Research (Day 5)
                             {% else %}
                                 {{ day }}
                             {% endif %}
@@ -436,6 +458,27 @@
                                                             <label class="block text-xs font-medium text-gray-400 mb-1">Truegold Dust</label>
                                                             <input type="number" name="truegold_dust" value="{{ sub.raw_resources.get('truegold_dust', 0) }}" class="bg-kvk-gray-700 border-kvk-gray-600 rounded-md text-sm text-gray-200 px-3 py-1.5 w-full focus:ring-kvk-gold focus:border-kvk-gold">
                                                         </div>
+                                                    {% elif sub.day_type == 'combo' %}
+                                                        <div>
+                                                            <label class="block text-xs font-medium text-gray-400 mb-1">Constr. Speedups (mins)</label>
+                                                            <input type="number" name="speedups_construction" value="{{ sub.raw_resources.get('speedups_construction', 0) }}" class="bg-kvk-gray-700 border-kvk-gray-600 rounded-md text-sm text-gray-200 px-3 py-1.5 w-full focus:ring-kvk-gold focus:border-kvk-gold">
+                                                        </div>
+                                                        <div>
+                                                            <label class="block text-xs font-medium text-gray-400 mb-1">Truegold</label>
+                                                            <input type="number" name="truegold" value="{{ sub.raw_resources.get('truegold', 0) }}" class="bg-kvk-gray-700 border-kvk-gray-600 rounded-md text-sm text-gray-200 px-3 py-1.5 w-full focus:ring-kvk-gold focus:border-kvk-gold">
+                                                        </div>
+                                                        <div>
+                                                            <label class="block text-xs font-medium text-gray-400 mb-1">Tempered Truegold</label>
+                                                            <input type="number" name="tempered_truegold" value="{{ sub.raw_resources.get('tempered_truegold', 0) }}" class="bg-kvk-gray-700 border-kvk-gray-600 rounded-md text-sm text-gray-200 px-3 py-1.5 w-full focus:ring-kvk-gold focus:border-kvk-gold">
+                                                        </div>
+                                                        <div>
+                                                            <label class="block text-xs font-medium text-gray-400 mb-1">Research Speedups (mins)</label>
+                                                            <input type="number" name="speedups_research" value="{{ sub.raw_resources.get('speedups_research', 0) }}" class="bg-kvk-gray-700 border-kvk-gray-600 rounded-md text-sm text-gray-200 px-3 py-1.5 w-full focus:ring-kvk-gold focus:border-kvk-gold">
+                                                        </div>
+                                                        <div>
+                                                            <label class="block text-xs font-medium text-gray-400 mb-1">Truegold Dust</label>
+                                                            <input type="number" name="truegold_dust" value="{{ sub.raw_resources.get('truegold_dust', 0) }}" class="bg-kvk-gray-700 border-kvk-gray-600 rounded-md text-sm text-gray-200 px-3 py-1.5 w-full focus:ring-kvk-gold focus:border-kvk-gold">
+                                                        </div>
                                                     {% endif %}
                                                 </div>
 
@@ -469,7 +512,7 @@
         </div>
 
         <footer class="mt-12 pb-8 text-center border-t border-kvk-gray-700 pt-8">
-            <a href="https://github.com/prashmohan/kingdom-appt-planner" target="_blank" class="text-gray-500 hover:text-kvk-gold transition inline-block">
+            <a href="https://github.com/FlaxxNL/kvkprep" target="_blank" class="text-gray-500 hover:text-kvk-gold transition inline-block">
                 <svg class="w-6 h-6 fill-current" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
                     <path d="M12 .297c-6.63 0-11.5 5.373-11.5 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.02-1.04-.032-2.043-3.197.69-3.872-1.542-3.872-1.542-.523-1.328-1.277-1.682-1.277-1.682-1.044-.714.079-.7.079-.7 1.154.08 1.761 1.186 1.761 1.186 1.026 1.756 2.99 1.248 3.718.954.103-.744.515-1.248.958-1.535-2.552-.29-5.232-1.276-5.232-5.676 0-1.253.448-2.277 1.182-3.078-.117-.29-.513-1.458.113-3.037 0 0 .96-.307 3.148 1.174.912-.254 1.89-.381 2.86-.386.97.005 1.948.132 2.86.386 2.186-1.481 3.145-1.174 3.145-1.174.628 1.579.232 2.747.115 3.037.736.801 1.18 1.825 1.18 3.078 0 4.41-2.685 5.383-5.242 5.666.413.354.78 1.053.78 2.122 0 1.532-.014 2.768-.014 3.143 0 .323.217.698.826.577C20.565 22.092 24 17.592 24 12.297c0-6.627-4.87-12-11.5-12z"/>
                 </svg>
