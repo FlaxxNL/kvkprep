@@ -51,7 +51,7 @@ az webapp config set -g $RG -n $APP --always-on true
 az webapp restart -g $RG -n $APP
 ```
 
-Admins log in at `/admin` with `ADMIN_PASSWORD` (to look it up or change it: Portal → App Service → *Environment variables*).
+The main admin account `admin` logs in at `/admin` with `ADMIN_PASSWORD` (to look it up or change it: Portal → App Service → *Environment variables*) and can add a login for every other admin on the admin page.
 Do not change `SECRET_KEY` afterwards: all player PINs and logins depend on it.
 
 ## Rolling out a new version

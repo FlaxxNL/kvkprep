@@ -158,6 +158,17 @@
             </div>
         </div>
         {% endfor %}
+
+        {# Favorite times: the script lists the ticked times here. Without the
+           script the favorites of an earlier visit are kept as they were. #}
+        {% set chosen_favorites = form.favorites.get(day.key, []) %}
+        <div class="favorites js-only" data-favorites data-max="{{ max_favorites }}" data-initial="{{ chosen_favorites|join(',') }}">
+            <h3 class="sub">{{ t("fav_heading") }} <span class="slot-count fav-count"></span></h3>
+            <p class="hint">{{ t("fav_help", n=max_favorites) }}</p>
+            <p class="hint fav-empty">{{ t("fav_empty") }}</p>
+            <div class="slots fav-slots"></div>
+        </div>
+        <noscript>{% for index in chosen_favorites %}<input type="hidden" name="favorites_{{ day.key }}" value="{{ index }}">{% endfor %}</noscript>
     </section>
     {% endfor %}
 

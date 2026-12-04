@@ -32,6 +32,7 @@ LANGUAGES = {
     "nl": "Nederlands",
     "ar": "العربية",
     "zh-Hans": "简体中文",
+    "zh-Hant": "繁體中文",
     "ko": "한국어",
 }
 
@@ -54,6 +55,7 @@ JS_STRINGS = {
     "player": "review_player",
     "change": "review_change",
     "available": "my_available",
+    "favorites": "fav_heading",
     "id_short": "pf_player_id_short",
     "err_player_id": "pf_err_player_id",
     "err_player_name": "pf_err_player_name",

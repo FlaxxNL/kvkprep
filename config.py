@@ -7,7 +7,8 @@ load_dotenv()
 
 class Config:
     SECRET_KEY = os.environ.get("SECRET_KEY", "dev-key-for-internal-use-only-123")
-    # Admin login (/admin). ADMIN_PASSWORD is the shared admin password; if it is
+    # Admin login (/admin). ADMIN_PASSWORD is the password of the main account "admin"
+    # (other admins are added on the admin page and stored in the database); if it is
     # not set, the older SUPERADMIN_SECRET is used so existing setups keep working.
     ADMIN_PASSWORD = (
         os.environ.get("ADMIN_PASSWORD")
@@ -16,6 +17,9 @@ class Config:
     )
     ADMIN_SESSION_HOURS = int(os.environ.get("ADMIN_SESSION_HOURS", "168"))
     DATABASE_PATH = os.environ.get("DATABASE_PATH", "data/planner.db")
+    # A first-time visitor gets the language of their phone when the app has
+    # it (otherwise English). Set AUTO_LANGUAGE=false to always start in English.
+    AUTO_LANGUAGE = os.environ.get("AUTO_LANGUAGE", "true").lower() != "false"
     ENABLE_SCREENSHOT_UPLOAD = (
         os.environ.get("ENABLE_SCREENSHOT_UPLOAD", "false").lower() == "true"
     )

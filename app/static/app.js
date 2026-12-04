@@ -296,6 +296,74 @@
             return $all('.slot input', scope).filter(function (input) { return input.checked; });
         }
 
+        // ---- Favorite times: up to a few of the ticked times ----
+
+        function favoriteInputs(step) {
+            return $all('.fav input', step);
+        }
+
+        function checkedFavorites(step) {
+            return favoriteInputs(step).filter(function (input) { return input.checked; });
+        }
+
+        // Count, and no more than the maximum: the other chips are switched off
+        function updateFavorites(step) {
+            var box = $('[data-favorites]', step);
+            if (!box) return;
+            var max = Number(box.getAttribute('data-max')) || 3;
+            var inputs = favoriteInputs(step);
+            var count = checkedFavorites(step).length;
+            inputs.forEach(function (input) {
+                input.disabled = !input.checked && count >= max;
+            });
+            var label = $('.fav-count', box);
+            if (label) label.textContent = inputs.length ? count + '/' + max : '';
+            var none = $('.fav-empty', box);
+            if (none) none.hidden = inputs.length > 0;
+        }
+
+        // One chip per ticked time; a favorite stays one while its time stays ticked
+        function buildFavorites(step) {
+            var box = $('[data-favorites]', step);
+            if (!box) return;
+            var holder = $('.fav-slots', box);
+            var max = Number(box.getAttribute('data-max')) || 3;
+            var keep = {};
+            if (box.getAttribute('data-initial') !== null) {
+                // First time: the favorites the player chose before
+                box.getAttribute('data-initial').split(',').forEach(function (value) {
+                    if (value !== '') keep[value] = true;
+                });
+                box.removeAttribute('data-initial');
+            } else {
+                checkedFavorites(step).forEach(function (input) { keep[input.value] = true; });
+            }
+            empty(holder);
+            var count = 0;
+            checkedSlots(step).forEach(function (input) {
+                var time = $('.t', input.parentNode);
+                var chip = make('label', 'fav');
+                var box2 = doc.createElement('input');
+                box2.setAttribute('type', 'checkbox');
+                box2.setAttribute('name', 'favorites_' + step.getAttribute('data-day'));
+                box2.setAttribute('value', input.value);
+                box2.value = input.value;
+                if (keep[input.value] && count < max) {
+                    box2.checked = true;
+                    count += 1;
+                }
+                var copy = make('span', 't');
+                copy.setAttribute('dir', 'ltr');
+                copy.setAttribute('data-start', time.getAttribute('data-start'));
+                copy.setAttribute('data-end', time.getAttribute('data-end'));
+                chip.appendChild(box2);
+                chip.appendChild(copy);
+                holder.appendChild(chip);
+            });
+            relabel(holder);
+            updateFavorites(step);
+        }
+
         function validate(step) {
             var name = step.getAttribute('data-step');
             if (name === 'who') {
@@ -406,6 +474,19 @@
                     time.setAttribute('data-end', range[1]);
                     cell.appendChild(time);
                 });
+                var favorites = checkedFavorites(step);
+                if (favorites.length) {
+                    var favoriteCell = addFact(list, text('favorites'), '');
+                    favoriteCell.className = 'ranges ranges-favorite';
+                    favorites.forEach(function (input) {
+                        var source = $('.t', input.parentNode);
+                        var time = make('span', 't');
+                        time.setAttribute('dir', 'ltr');
+                        time.setAttribute('data-start', source.getAttribute('data-start'));
+                        time.setAttribute('data-end', source.getAttribute('data-end'));
+                        favoriteCell.appendChild(time);
+                    });
+                }
                 block.appendChild(list);
                 box.appendChild(block);
             });
@@ -466,6 +547,7 @@
                 var all = inputs.every(function (input) { return input.checked; });
                 inputs.forEach(function (input) { input.checked = !all; });
                 updateCounts(toggle.closest('.step'));
+                buildFavorites(toggle.closest('.step'));
                 return;
             }
             var jump = target.closest ? target.closest('[data-goto]') : null;
@@ -483,7 +565,12 @@
                 showError(step, '');
                 show(current, true); // the number of steps changed
             } else if (dayOf(step)) {
-                updateCounts(step);
+                if (target.closest('.fav')) {
+                    updateFavorites(step);
+                } else {
+                    updateCounts(step);
+                    if (target.closest('.slot')) buildFavorites(step);
+                }
             }
         });
 
@@ -515,7 +602,9 @@
         });
 
         steps.forEach(function (step) {
-            if (dayOf(step)) updateCounts(step);
+            if (!dayOf(step)) return;
+            updateCounts(step);
+            buildFavorites(step);
         });
 
         form.classList.add('wizard');

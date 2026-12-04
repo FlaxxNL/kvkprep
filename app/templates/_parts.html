@@ -65,6 +65,10 @@
         {% endfor %}
         <div><dt>{{ t("my_available") }} ({{ item.slot_total }})</dt>
             <dd class="ranges">{% for start, end in item.ranges %}{{ time_range(start, end) }}{% endfor %}</dd></div>
+        {% if item.favorites %}
+        <div><dt>{{ t("fav_heading") }}</dt>
+            <dd class="ranges ranges-favorite">{% for start, end in item.favorites %}{{ time_range(start, end) }}{% endfor %}</dd></div>
+        {% endif %}
     </dl>
 </section>
 {% endfor %}

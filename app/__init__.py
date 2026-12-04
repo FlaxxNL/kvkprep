@@ -7,6 +7,7 @@ import json
 import logging
 import mimetypes
 import os
+import re
 import sqlite3
 import time
 import unicodedata
@@ -33,7 +34,7 @@ from werkzeug.utils import secure_filename
 
 from config import Config
 
-from . import database, logic, pins, player_lookup, ratelimit, translations
+from . import admins, database, logic, pins, player_lookup, ratelimit, translations
 from .logic import (
     format_minutes,
     get_ordered_active_days,
@@ -54,6 +55,49 @@ def western_digits(text):
     return "".join(
         str(unicodedata.decimal(char)) if char.isdecimal() else char for char in text
     )
+
+
+def language_from_header(header, available):
+    """The visitor's preferred language that the app has, from the browser's
+    Accept-Language header ("tr-TR,tr;q=0.9,en;q=0.8"), or None.
+
+    Every browser sends this header by itself: it is the language list set on
+    the phone, not the visitor's location."""
+    choices = []
+    for position, part in enumerate(str(header or "")[:500].split(",")[:20]):
+        tag, _, parameter = part.strip().partition(";")
+        tag = tag.strip().lower()
+        if not tag or tag == "*":
+            continue
+        quality = 1.0
+        parameter = parameter.replace(" ", "")
+        if parameter.startswith("q="):
+            try:
+                quality = float(parameter[2:])
+            except ValueError:
+                quality = 0.0
+        if quality > 0:
+            choices.append((-quality, position, tag))
+    known = {code.lower(): code for code in available}
+    for _quality, _position, tag in sorted(choices):
+        if tag in known:
+            return known[tag]
+        parts = tag.split("-")
+        primary = parts[0]
+        if primary == "zh":
+            # Traditional Chinese for Taiwan, Hong Kong and Macau (and for an
+            # explicit "Hant"), Simplified for everyone else. When the app
+            # has only one of the two, every Chinese reader gets that one.
+            traditional = "hant" in parts or (
+                "hans" not in parts and any(region in parts for region in ("tw", "hk", "mo"))
+            )
+            order = ("zh-hant", "zh-hans") if traditional else ("zh-hans", "zh-hant")
+            for code in order:
+                if code in known:
+                    return known[code]
+        if primary in known:
+            return known[primary]
+    return None
 
 
 def validate_safe_url(url: str | None) -> str | None:
@@ -164,8 +208,12 @@ def create_app():
         }
 
     # ------------------------------------------------------------------
-    # Admin login: one shared password, kept in a signed session cookie.
+    # Admin login. The main account "admin" uses the ADMIN_PASSWORD variable;
+    # it can add other admins (see app/admins.py). Who is logged in is kept
+    # in a signed session cookie.
     # ------------------------------------------------------------------
+
+    MAIN_ADMIN = admins.MAIN_ADMIN
 
     def client_ip():
         """The visitor's IP address, used for the brakes on logins and lookups."""
@@ -179,13 +227,41 @@ def create_app():
         return request.remote_addr or "unknown"
 
     def admin_fingerprint():
-        # Changes when the password or SECRET_KEY changes, which logs everyone out.
+        # Changes when the password or SECRET_KEY changes, which logs the main
+        # account out everywhere.
         raw = f"{app.config.get('SECRET_KEY')}|{Config.ADMIN_PASSWORD}"
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
 
-    def is_admin():
+    def admin_stamp(username):
+        """What a valid login of this account carries, or None when the account
+        does not exist. It changes when the password changes, so a new password
+        or a removed account logs that admin out on every device."""
+        if username == MAIN_ADMIN:
+            return admin_fingerprint()
+        row = database.get_db().execute(
+            "SELECT password_hash FROM admin_users WHERE username = ?", (username,)
+        ).fetchone()
+        if row is None:
+            return None
+        raw = f"{app.config.get('SECRET_KEY')}|{username}|{row[0]}"
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
+
+    def current_admin():
+        """The username of the admin who is logged in on this device, or None."""
         token = session.get("admin")
-        return bool(token) and hmac.compare_digest(str(token), admin_fingerprint())
+        if isinstance(token, str):
+            # Logged in before admin accounts existed: that was the main account
+            token = {"u": MAIN_ADMIN, "v": token}
+        if not isinstance(token, dict):
+            return None
+        username = str(token.get("u") or "")
+        stamp = admin_stamp(username)
+        if stamp and hmac.compare_digest(str(token.get("v") or ""), stamp):
+            return username
+        return None
+
+    def is_admin():
+        return current_admin() is not None
 
     def admin_required(view):
         """Require a logged-in admin and hand the active event's uid to the view."""
@@ -194,6 +270,23 @@ def create_app():
         def wrapped(**kwargs):
             if not is_admin():
                 return redirect(url_for("admin_login"))
+            event = get_active_event(database.get_db())
+            return view(event_uid=event["uid"], **kwargs)
+
+        return wrapped
+
+    def main_admin_required(view):
+        """Like admin_required, for what only the main account may do:
+        managing the admin accounts and reading the audit log."""
+
+        @functools.wraps(view)
+        def wrapped(**kwargs):
+            username = current_admin()
+            if username is None:
+                return redirect(url_for("admin_login"))
+            if username != MAIN_ADMIN:
+                flash('Only the main account "admin" can do that.', "error")
+                return redirect(url_for("admin_dashboard"))
             event = get_active_event(database.get_db())
             return view(event_uid=event["uid"], **kwargs)
 
@@ -213,7 +306,7 @@ def create_app():
     # Added to the links of the stylesheet and script: changes whenever one of
     # them changes, so phones never keep using an old copy.
     _asset_hash = hashlib.sha256()
-    for _asset in ("app.css", "app.js"):
+    for _asset in ("app.css", "app.js", "admin.css", "admin.js"):
         try:
             with open(os.path.join(app.static_folder, _asset), "rb") as _handle:
                 _asset_hash.update(_handle.read())
@@ -222,7 +315,15 @@ def create_app():
     ASSET_VERSION = _asset_hash.hexdigest()[:10]
 
     def get_locale():
-        language = session.get("language", "en")
+        """The language chosen in the menu; without a choice, the language of
+        the visitor's phone when the app has it; otherwise English."""
+        language = session.get("language")
+        if language in SUPPORTED_LANGUAGES:
+            return language
+        if Config.AUTO_LANGUAGE:
+            language = language_from_header(
+                request.headers.get("Accept-Language"), SUPPORTED_LANGUAGES
+            )
         return language if language in SUPPORTED_LANGUAGES else "en"
 
     def translate(key, **values):
@@ -288,6 +389,31 @@ def create_app():
     audit_handler.setFormatter(
         logging.Formatter("%(asctime)s - %(levelname)s - %(message)s")
     )
+    class AdminNameFilter(logging.Filter):
+        """Add who did it to every admin action in the audit log:
+        "ADMIN: ..." becomes "ADMIN (lola): ...". Also keeps every entry on
+        one line: a line break inside a value sent by a visitor or an admin
+        is written as the two characters \\n, so nobody can make up log lines."""
+
+        def filter(self, record):
+            try:
+                message = record.getMessage()
+            except Exception:  # noqa: BLE001
+                message = str(record.msg)
+            try:
+                username = current_admin()
+            except Exception:  # noqa: BLE001  (outside a request: no name)
+                username = None
+            if username and message.startswith("ADMIN:"):
+                message = f"ADMIN ({username}):" + message[len("ADMIN:"):]
+            record.msg = "".join(
+                char if char.isprintable() else char.encode("unicode_escape").decode("ascii")
+                for char in message
+            )
+            record.args = None
+            return True
+
+    audit_handler.addFilter(AdminNameFilter())
     audit_logger = logging.getLogger("audit")
     audit_logger.setLevel(logging.INFO)
     audit_logger.addHandler(audit_handler)
@@ -330,6 +456,10 @@ def create_app():
             "connect-src 'self' https://www.google-analytics.com;"
         )
         response.headers["Content-Security-Policy"] = csp
+        if request.path.startswith("/admin"):
+            # Admin pages (a new admin's password is shown once) are never
+            # kept by the browser or anything in between
+            response.headers["Cache-Control"] = "no-store"
         return response
 
     # ------------------------------------------------------------------
@@ -362,6 +492,8 @@ def create_app():
         ],
     }
     MAX_AMOUNT = 100_000_000
+    # How many of their time slots a player can mark as a favorite, per day
+    MAX_FAVORITES = 3
     MAX_NAME_LENGTH = 60
     MAX_ALLIANCE_LENGTH = 20
 
@@ -472,8 +604,27 @@ def create_app():
                 slots.add(index)
         return sorted(slots)
 
+    def parse_favorites(values, slots, slot_count):
+        """The favorite slots: only slots the player is available for, at most
+        MAX_FAVORITES, in the order of the day."""
+        return [s for s in parse_slots(values, slot_count) if s in slots][:MAX_FAVORITES]
+
     def blank_form():
-        return {"fields": {}, "days": [], "slots": {}}
+        return {"fields": {}, "days": [], "slots": {}, "favorites": {}}
+
+    ADMIN_DAY_NAMES = {
+        "construction": "Construction",
+        "research": "Research",
+        "training": "Troop Training",
+        "combo": "Construction + Research",
+    }
+
+    def admin_day_title(day, active_days_config):
+        """'Day 1: Construction', in English, for the admin pages."""
+        return f"Day {day_number(day, active_days_config)}: {ADMIN_DAY_NAMES.get(day, day)}"
+
+    def vip_player_ids(db):
+        return {str(row[0]) for row in db.execute("SELECT player_id FROM vip_players").fetchall()}
 
     # ---- PIN and "this device is remembered" --------------------------
 
@@ -570,6 +721,7 @@ def create_app():
                 if value:
                     amounts.append({"label": field["label"], "kind": field["kind"], "value": value})
             slots = parse_slots(row["feasible_slots"], slot_count)
+            favorites = parse_favorites(row["favorite_slots"], slots, slot_count)
             assignment = None
             a = assigned.get(day)
             if a is not None and 0 <= a["slot_index"] < slot_count:
@@ -584,6 +736,7 @@ def create_app():
                     "amounts": amounts,
                     "slot_total": len(slots),
                     "ranges": slot_ranges(slots, slot_count),
+                    "favorites": [(starts[index], starts[index] + 30) for index in favorites],
                     "assignment": assignment,
                 }
             )
@@ -614,6 +767,9 @@ def create_app():
             first = first or row
             form["days"].append(day)
             form["slots"][day] = parse_slots(row["feasible_slots"], slot_count)
+            form["favorites"][day] = parse_favorites(
+                row["favorite_slots"], form["slots"][day], slot_count
+            )
             try:
                 raw = json.loads(row["raw_data"])
             except (json.JSONDecodeError, TypeError):
@@ -667,6 +823,7 @@ def create_app():
                 error_step=errors[0]["step"] if errors else "",
                 edit=edit,
                 remembered=remembered,
+                max_favorites=MAX_FAVORITES,
                 server_now_ms=int(time.time() * 1000),
             ),
             status,
@@ -779,6 +936,10 @@ def create_app():
         for day in active_days:
             slots = parse_slots(request.form.getlist(f"slots_{day}"), slot_count)
             form["slots"][day] = slots
+            favorites = parse_favorites(
+                request.form.getlist(f"favorites_{day}"), slots, slot_count
+            )
+            form["favorites"][day] = favorites
             raw = {}
             valid = True
             for field in DAY_FIELDS[day]:
@@ -803,7 +964,7 @@ def create_app():
                     valid = False
                     continue
                 raw[field["key"]] = amount
-            entries[day] = {"raw": raw, "valid": valid, "slots": slots}
+            entries[day] = {"raw": raw, "valid": valid, "slots": slots, "favorites": favorites}
 
         # ---- Check it ----
         id_ok = player_id.isascii() and player_id.isdigit() and len(player_id) <= 20
@@ -908,11 +1069,13 @@ def create_app():
                 day_score(day, entry["raw"]),
                 json.dumps(entry["raw"]),
                 json.dumps(entry["slots"]),
+                json.dumps(entry["favorites"]),
             )
             if day in existing:
                 db.execute(
                     "UPDATE submissions SET player_name = ?, avatar_url = ?, backpack_url = ?, "
-                    "alliance_name = ?, resources = ?, raw_data = ?, feasible_slots = ?, status = ? "
+                    "alliance_name = ?, resources = ?, raw_data = ?, feasible_slots = ?, "
+                    "favorite_slots = ?, status = ? "
                     "WHERE id = ?",
                     values
                     + (existing[day]["status"] if keep_slot else "Pending", existing[day]["id"]),
@@ -920,8 +1083,9 @@ def create_app():
             else:
                 db.execute(
                     "INSERT INTO submissions (id, event_uid, day_type, player_name, player_id, "
-                    "avatar_url, backpack_url, alliance_name, resources, raw_data, feasible_slots) "
-                    "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                    "avatar_url, backpack_url, alliance_name, resources, raw_data, feasible_slots, "
+                    "favorite_slots) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                     (f"{event_uid}_{player_id}_{day}", event_uid, day, player_name, player_id)
                     + values[1:],
                 )
@@ -1099,19 +1263,166 @@ def create_app():
                 error = "Too many failed attempts. Try again in 15 minutes."
                 status = 429
             else:
+                # An empty username means the main account
+                username = admins.normalize_username(request.form.get("username")) or MAIN_ADMIN
                 password = request.form.get("password", "")
-                if hmac.compare_digest(
-                    password.encode("utf-8"), Config.ADMIN_PASSWORD.encode("utf-8")
-                ):
-                    session["admin"] = admin_fingerprint()
+                if username == MAIN_ADMIN:
+                    correct = hmac.compare_digest(
+                        password.encode("utf-8"), Config.ADMIN_PASSWORD.encode("utf-8")
+                    )
+                else:
+                    row = db.execute(
+                        "SELECT salt, password_hash FROM admin_users WHERE username = ?",
+                        (username,),
+                    ).fetchone()
+                    if row is None:
+                        admins.burn_time(password)
+                        correct = False
+                    else:
+                        correct = admins.verify_password(password, row[0], row[1])
+                if correct:
+                    session["admin"] = {"u": username, "v": admin_stamp(username)}
                     session.permanent = True
+                    if username != MAIN_ADMIN:
+                        db.execute(
+                            "UPDATE admin_users SET last_login = CURRENT_TIMESTAMP WHERE username = ?",
+                            (username,),
+                        )
+                        db.commit()
                     app.audit_logger.info(f"ADMIN: Login from {ip}")
                     return redirect(url_for("admin_dashboard"))
                 ratelimit.hit(db, key, LOGIN_MAX_FAILURES, LOGIN_WINDOW)
-                app.audit_logger.warning(f"ADMIN: Failed login from {ip}")
-                error = "Wrong password."
+                shown = re.sub(r"[^a-z0-9._-]", "?", username)[:30]
+                app.audit_logger.warning(f"ADMIN: Failed login as '{shown}' from {ip}")
+                error = "Wrong username or password."
                 status = 401
-        return render_template("admin_login.html", error=error), status
+        return (
+            render_template(
+                "admin_login.html",
+                error=error,
+                username=admins.normalize_username(request.form.get("username"))[:30],
+            ),
+            status,
+        )
+
+    # ---- Admin accounts (main account only) ---------------------------
+
+    def admin_username_from_form():
+        return admins.normalize_username(request.form.get("username"))
+
+    @app.route("/admin/users/add", methods=["POST"])
+    @main_admin_required
+    def admin_user_add(event_uid):
+        db = database.get_db()
+        username = admin_username_from_form()
+        if not admins.valid_username(username):
+            flash(
+                "Choose a username of 2 to 30 characters: letters a-z, digits, dot, dash "
+                'or underscore. "admin" is the main account and cannot be used.',
+                "error",
+            )
+            return redirect(url_for("admin_dashboard"))
+        if db.execute("SELECT 1 FROM admin_users WHERE username = ?", (username,)).fetchone():
+            flash(f'There already is an admin called "{username}".', "error")
+            return redirect(url_for("admin_dashboard"))
+        password = admins.generate_password()
+        salt, password_hash = admins.hash_password(password)
+        db.execute(
+            "INSERT INTO admin_users (username, salt, password_hash, created_by) VALUES (?, ?, ?, ?)",
+            (username, salt, password_hash, current_admin()),
+        )
+        db.commit()
+        app.audit_logger.info(f"ADMIN: Added admin account '{username}'")
+        flash(
+            f'Admin "{username}" was added. Password: {password} '
+            "This is the only time it is shown: pass it on, and ask them to choose "
+            "their own password after logging in.",
+            "success",
+        )
+        return redirect(url_for("admin_dashboard"))
+
+    @app.route("/admin/users/reset", methods=["POST"])
+    @main_admin_required
+    def admin_user_reset(event_uid):
+        db = database.get_db()
+        username = admin_username_from_form()
+        password = admins.generate_password()
+        salt, password_hash = admins.hash_password(password)
+        cursor = db.execute(
+            "UPDATE admin_users SET salt = ?, password_hash = ? WHERE username = ?",
+            (salt, password_hash, username),
+        )
+        db.commit()
+        if not cursor.rowcount:
+            flash("That admin account does not exist.", "error")
+            return redirect(url_for("admin_dashboard"))
+        app.audit_logger.info(f"ADMIN: New password for admin account '{username}'")
+        flash(
+            f'New password for "{username}": {password} '
+            "This is the only time it is shown. The old password no longer works "
+            "and this admin is logged out everywhere.",
+            "success",
+        )
+        return redirect(url_for("admin_dashboard"))
+
+    @app.route("/admin/users/delete", methods=["POST"])
+    @main_admin_required
+    def admin_user_delete(event_uid):
+        db = database.get_db()
+        username = admin_username_from_form()
+        cursor = db.execute("DELETE FROM admin_users WHERE username = ?", (username,))
+        db.commit()
+        if not cursor.rowcount:
+            flash("That admin account does not exist.", "error")
+            return redirect(url_for("admin_dashboard"))
+        app.audit_logger.info(f"ADMIN: Removed admin account '{username}'")
+        flash(f'Admin "{username}" was removed and is logged out everywhere.', "success")
+        return redirect(url_for("admin_dashboard"))
+
+    @app.route("/admin/password", methods=["POST"])
+    @admin_required
+    def admin_change_password(event_uid):
+        """An admin chooses a new password for their own account."""
+        db = database.get_db()
+        username = current_admin()
+        if username == MAIN_ADMIN:
+            flash(
+                "The password of the main account is the ADMIN_PASSWORD variable "
+                "on the hosting platform. Change it there.",
+                "error",
+            )
+            return redirect(url_for("admin_dashboard"))
+        key = f"admin-pw:{username}"
+        if ratelimit.remaining(db, key, LOGIN_MAX_FAILURES, LOGIN_WINDOW) <= 0:
+            flash("Too many wrong attempts. Try again in 15 minutes.", "error")
+            return redirect(url_for("admin_dashboard"))
+        current = request.form.get("current_password", "")
+        new = request.form.get("new_password", "")
+        row = db.execute(
+            "SELECT salt, password_hash FROM admin_users WHERE username = ?", (username,)
+        ).fetchone()
+        if row is None or not admins.verify_password(current, row[0], row[1]):
+            ratelimit.hit(db, key, LOGIN_MAX_FAILURES, LOGIN_WINDOW)
+            flash("Your current password is not correct. Nothing was changed.", "error")
+        elif not admins.PASSWORD_MIN_LENGTH <= len(new) <= admins.PASSWORD_MAX_LENGTH:
+            flash(
+                f"Choose a new password of at least {admins.PASSWORD_MIN_LENGTH} characters.",
+                "error",
+            )
+        elif new != request.form.get("repeat_password", ""):
+            flash("The two new passwords are not the same. Nothing was changed.", "error")
+        else:
+            salt, password_hash = admins.hash_password(new)
+            db.execute(
+                "UPDATE admin_users SET salt = ?, password_hash = ? WHERE username = ?",
+                (salt, password_hash, username),
+            )
+            db.commit()
+            # Stay logged in on this device; other devices are logged out
+            session["admin"] = {"u": username, "v": admin_stamp(username)}
+            app.audit_logger.info("ADMIN: Changed own password")
+            flash("Your password was changed.", "success")
+        return redirect(url_for("admin_dashboard"))
 
     @app.route("/admin/logout", methods=["POST"])
     def admin_logout():
@@ -1321,6 +1632,7 @@ def create_app():
             "SELECT * FROM submissions WHERE event_uid = ? ORDER BY resources DESC",
             (event_uid,),
         ).fetchall()
+        vip_ids = vip_player_ids(db)
         submissions_by_day = {day: [] for day in active_days}
         for row in submissions_raw:
             if row["day_type"] in submissions_by_day:
@@ -1330,6 +1642,10 @@ def create_app():
                     sub_dict["raw_resources"] = json.loads(row["raw_data"])
                 except (json.JSONDecodeError, TypeError):
                     sub_dict["raw_resources"] = {}
+                if not isinstance(sub_dict["raw_resources"], dict):
+                    sub_dict["raw_resources"] = {}
+                sub_dict["avatar_url"] = validate_safe_url(row["avatar_url"])
+                sub_dict["is_vip"] = str(row["player_id"]) in vip_ids
                 submissions_by_day[row["day_type"]].append(sub_dict)
 
         # 2. Group assignments and related data by day_type
@@ -1353,7 +1669,9 @@ def create_app():
                         "player_name": submission["player_name"],
                         "alliance_name": submission["alliance_name"],
                         "avatar_url": submission["avatar_url"],
-                        "is_locked": a["is_locked"],
+                        "is_locked": bool(a["is_locked"]),
+                        "is_vip": str(player_id) in vip_ids,
+                        "submission_id": submission["id"],
                     }
             assignments_by_sub_id[(a["day_type"], a["player_id"])] = a
 
@@ -1366,42 +1684,36 @@ def create_app():
         alliance_summary = {day: {} for day in active_days}
 
         slot_labels = generate_slot_labels(slot_count)
+        # Start and end of every slot as text: ("06:00", "06:30")
+        slot_times = [
+            (hhmm(start), hhmm(start + 30)) for start in slot_start_minutes(slot_count)
+        ]
 
         for day in active_days:
             # Heatmap & Requested Slots Text
             for sub in submissions_by_day[day]:
-                if not sub["feasible_slots"]:
-                    sub["requested_slots_text"] = "No slots selected"
-                    sub["requested_slots_labels"] = []
-                    continue
-                try:
-                    feasible_slots = json.loads(sub["feasible_slots"])
-                    # Create human readable labels for hover text and shelf badges
-                    requested_labels = [
-                        slot_labels[i] for i in feasible_slots if 0 <= i < slot_count
-                    ]
-                    sub["requested_slots_labels"] = requested_labels
-                    sub["requested_slots_text"] = (
-                        ", ".join(requested_labels)
-                        if requested_labels
-                        else "No slots selected"
+                # The times the player ticked; the favorites among them are marked
+                feasible_slots = parse_slots(sub["feasible_slots"], slot_count)
+                favorite_slots = parse_favorites(
+                    sub.get("favorite_slots"), feasible_slots, slot_count
+                )
+                sub["requested_slots"] = [
+                    {"label": slot_times[i][0] + "-" + slot_times[i][1], "favorite": i in favorite_slots}
+                    for i in feasible_slots
+                ]
+                sub["favorite_count"] = len(favorite_slots)
+                for slot_index in feasible_slots:
+                    slot_density[day][slot_index] += 1
+                    slot_players[day][slot_index].append(
+                        {
+                            "player_name": sub["player_name"],
+                            "alliance_name": sub["alliance_name"],
+                            "resources": sub["resources"],
+                            "submission_id": sub["id"],
+                            "favorite": slot_index in favorite_slots,
+                            "vip": sub["is_vip"],
+                        }
                     )
-
-                    for slot_index in feasible_slots:
-                        if 0 <= slot_index < slot_count:
-                            slot_density[day][slot_index] += 1
-                            slot_players[day][slot_index].append(
-                                {
-                                    "player_name": sub["player_name"],
-                                    "alliance_name": sub["alliance_name"],
-                                    "resources": sub["resources"],
-                                    "submission_id": sub["id"],
-                                }
-                            )
-
-                except (json.JSONDecodeError, TypeError, KeyError):
-                    sub["requested_slots_text"] = "Error parsing slots"
-                    sub["requested_slots_labels"] = []
 
                 # Resources Hover Text
                 try:
@@ -1480,6 +1792,60 @@ def create_app():
                     day_summary[alliance_name]["assigned_count"] += 1
             alliance_summary[day] = day_summary
 
+        # The schedule as plain text, to paste into the alliance chat or Discord
+        schedule_text = {}
+        for day in active_days:
+            lines = []
+            for slot_index in sorted(rich_assignments[day]):
+                if not 0 <= slot_index < slot_count:
+                    continue
+                a = rich_assignments[day][slot_index]
+                tag = f"[{a['alliance_name']}] " if a["alliance_name"] else ""
+                note = "" if a["is_locked"] else " (not final yet)"
+                lines.append(
+                    f"{slot_times[slot_index][0]}-{slot_times[slot_index][1]}  {tag}{a['player_name']}{note}"
+                )
+            if lines:
+                heading = f"{event_dict['name']} - {admin_day_title(day, active_days_config)} (times in UTC)"
+                schedule_text[day] = "\n".join([heading] + lines)
+        schedule_text_all = "\n\n".join(schedule_text[day] for day in active_days if day in schedule_text)
+
+        # VIP players, with the name we know them by (latest sign-up, else the lookup cache)
+        vip_list = []
+        for row in db.execute(
+            "SELECT player_id, added_by FROM vip_players ORDER BY added_at DESC, player_id"
+        ).fetchall():
+            known = db.execute(
+                "SELECT player_name, alliance_name FROM submissions WHERE player_id = ? "
+                "ORDER BY timestamp DESC LIMIT 1",
+                (row["player_id"],),
+            ).fetchone()
+            name, alliance = (known["player_name"], known["alliance_name"]) if known else (None, None)
+            if name is None:
+                cached = db.execute(
+                    "SELECT nickname, alliance FROM player_cache WHERE fid = ?", (row["player_id"],)
+                ).fetchone()
+                if cached:
+                    name, alliance = cached["nickname"], cached["alliance"]
+            vip_list.append(
+                {
+                    "player_id": row["player_id"],
+                    "player_name": name,
+                    "alliance_name": alliance,
+                    "added_by": row["added_by"],
+                }
+            )
+
+        admin_name = current_admin()
+        admin_users = []
+        if admin_name == MAIN_ADMIN:
+            admin_users = [
+                dict(row)
+                for row in db.execute(
+                    "SELECT username, created_at, last_login FROM admin_users ORDER BY username"
+                ).fetchall()
+            ]
+
         # Generate URLs for the admin dashboard links
         player_url = url_for("index", _external=True)
         finalized_url = url_for("schedule", _external=True)
@@ -1518,7 +1884,42 @@ def create_app():
             alliance_summary=alliance_summary,
             player_url=player_url,
             finalized_url=finalized_url,
+            days=[
+                {"key": day, "title": admin_day_title(day, active_days_config)}
+                for day in active_days
+            ],
+            slot_times=slot_times,
+            schedule_text=schedule_text,
+            schedule_text_all=schedule_text_all,
+            vip_list=vip_list,
+            admin_name=admin_name,
+            is_main_admin=admin_name == MAIN_ADMIN,
+            admin_users=admin_users,
+            password_min_length=admins.PASSWORD_MIN_LENGTH,
+            max_favorites=MAX_FAVORITES,
         )
+
+    @app.route("/admin/vip", methods=["POST"])
+    @admin_required
+    def admin_vip(event_uid):
+        """Give a player the VIP label, or take it away. VIP players are first
+        in line when the slots are handed out, in this and in later events."""
+        db = database.get_db()
+        player_id = western_digits("".join(request.form.get("player_id", "").split()))
+        if not (player_id.isascii() and player_id.isdigit() and len(player_id) <= 20):
+            flash("Enter the Player ID (digits only) of the player.", "error")
+            return redirect(url_for("admin_dashboard"))
+        if request.form.get("vip") == "1":
+            db.execute(
+                "INSERT OR IGNORE INTO vip_players (player_id, added_by) VALUES (?, ?)",
+                (player_id, current_admin()),
+            )
+            app.audit_logger.info(f"ADMIN: Player {player_id} marked as VIP")
+        else:
+            db.execute("DELETE FROM vip_players WHERE player_id = ?", (player_id,))
+            app.audit_logger.info(f"ADMIN: VIP label removed from player {player_id}")
+        db.commit()
+        return redirect(url_for("admin_dashboard"))
 
     @app.route("/admin/manual_assign", methods=["POST"])
     @admin_required
@@ -1680,7 +2081,7 @@ def create_app():
         submissions = db.execute(
             """
             SELECT day_type, player_name, player_id, avatar_url, backpack_url, 
-                   alliance_name, resources, raw_data, feasible_slots, status 
+                   alliance_name, resources, raw_data, feasible_slots, favorite_slots, status 
             FROM submissions 
             WHERE event_uid = ?
             """,
@@ -1701,6 +2102,7 @@ def create_app():
                     "resources": s["resources"],
                     "raw_data": s["raw_data"],
                     "feasible_slots": s["feasible_slots"],
+                    "favorite_slots": s["favorite_slots"],
                     "status": s["status"],
                 }
             )
@@ -1810,6 +2212,11 @@ def create_app():
                 )
             item["feasible_slots"] = json.dumps(fs_val)
 
+            # Favorite slots are optional (files exported by older versions have none)
+            item["favorite_slots"] = json.dumps(
+                parse_favorites(item.get("favorite_slots"), fs_val, event["slot_count"] or 49)
+            )
+
             # Validate and normalize raw_data to JSON string of a dictionary/object
             rd_val = item["raw_data"]
             if isinstance(rd_val, str):
@@ -1861,8 +2268,8 @@ def create_app():
                 INSERT INTO submissions (
                     id, event_uid, day_type, player_name, player_id, 
                     avatar_url, backpack_url, alliance_name, resources, 
-                    raw_data, feasible_slots, status
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    raw_data, feasible_slots, favorite_slots, status
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     sub_id,
@@ -1876,6 +2283,7 @@ def create_app():
                     item["resources"],
                     raw_data_str,
                     feasible_slots_str,
+                    item["favorite_slots"],
                     item.get("status", "Pending"),
                 ),
             )
@@ -2274,7 +2682,7 @@ def create_app():
         return redirect(url_for("admin_dashboard"))
 
     @app.route("/admin/logs")
-    @admin_required
+    @main_admin_required
     def view_logs(event_uid):
         log_path = os.path.join(app.root_path, "..", "logs", "audit.log")
         if not os.path.exists(log_path):

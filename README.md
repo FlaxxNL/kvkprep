@@ -18,13 +18,16 @@ event.
 | :--- | :--- |
 | **Step-by-step sign-up** | Built for phones: who you are, which days you join, then per day your resources and time slots, and a final check before sending. |
 | **My registration** | Players view and change their registration until sign-up closes, protected by a PIN of 4 to 8 digits that they choose themselves. |
+| **Favorite times** | Out of the times they can be online, players may mark up to three favorites per day. The planner gives them a favorite when one is still free. |
 | **Player lookup** | With a MightPulse API key the player's name, avatar and alliance are filled in from the Player ID. |
 | **Four prep days** | Construction (Day 1), Research (Day 2), Troop Training (Day 4) and Construction + Research combined (Day 5). Admins switch each day on or off. |
 | **Automatic assignment** | One click hands out the slots, giving priority to the players who contribute the most points. |
+| **VIP players** | Admins can give a player a VIP label. VIPs are first in line when slots are handed out. |
 | **Manual control** | Lock an assignment, move a player to a slot by hand, or remove an entry. |
-| **Schedule** | A public, read-only schedule, in UTC or in the visitor's own time zone. |
+| **Schedule** | A public, read-only schedule, in UTC or in the visitor's own time zone. Admins copy it as plain text for the alliance chat or Discord. |
+| **A login per admin** | The main account adds other admins, so the audit log shows who did what. |
 | **Open, close, closing time** | Admins open or close sign-up, or set a closing time that players see with a countdown. |
-| **14 languages** | English (default), Türkçe, Русский, Українська, Español, Français, Deutsch, Polski, Italiano, Português, Nederlands, العربية (right to left), 简体中文 and 한국어. The admin pages are English only. |
+| **15 languages** | English, Türkçe, Русский, Українська, Español, Français, Deutsch, Polski, Italiano, Português, Nederlands, العربية (right to left), 简体中文, 繁體中文 and 한국어. A first-time visitor gets the language of their phone when the app has it, otherwise English. The admin pages are English only. |
 
 ---
 
@@ -41,18 +44,40 @@ event.
 
 ## Administrator's guide
 
-1. **Log in** at `/admin` with the shared `ADMIN_PASSWORD`.
+1. **Log in** at `/admin`. The main account is `admin` with the `ADMIN_PASSWORD` (you may leave the
+   username empty). Other admins use the username and password they were given; see "Admin accounts"
+   below.
 2. **Prepare the event.** Under the settings, choose the days players can sign up for, open sign-up and,
    if you like, set a closing time (UTC).
 3. **Share the link** to the site with your kingdom. Players sign up at `/` and can change their
    registration at `/my` until sign-up closes.
-4. **Assign.** On each day's tab, the heatmap shows how many players can make each slot. Click
-   **Assign Appointments** to let the planner fill the slots. Adjust by hand where needed and **Lock** the
-   slots you are happy with; locked slots are never moved by a later run.
+4. **Assign.** On each day's tab, the grid shows how many players can make each slot (bluer = more).
+   Click **Assign appointments** to let the planner fill the slots. Tap a slot to see who can make it,
+   who marked it as a favorite, and to assign it by hand. **Lock** the slots you are happy with; locked
+   slots are never moved by a later run.
 5. **Publish.** Everyone can follow the result at `/schedule`. Locked slots show as "Confirmed", the
-   others as "Not final yet". **Export CSV** gives you the list per day.
+   others as "Not final yet". **Copy schedule as text** puts the whole schedule on your clipboard, ready
+   to paste into the alliance chat or Discord; **Export CSV** gives you the locked slots per day.
 6. **Next KvK.** "Start a new event" begins with an empty list. Players keep using the same links; the
    previous event is kept under "Previous events" until you delete it.
+
+### Admin accounts
+
+- The main account is called `admin`. Its password is the `ADMIN_PASSWORD` variable on the hosting
+  platform, and that is also where you change it.
+- Under **Admin accounts** on the admin page the main account adds other admins. The app makes up a
+  password and shows it **once**; pass it on. The new admin can then choose their own password with
+  "Change my password".
+- An admin who forgot the password gets a new one from the main account ("New password"). That, and
+  "Remove", logs that admin out on every device right away.
+- Other admins can do everything except manage the admin accounts and read the audit log. Every admin
+  action in the audit log carries the name of the admin who did it.
+
+### VIP players
+
+Press **VIP** next to a player in the sign-up list, or add a Player ID under "VIP players". VIPs are
+first in line when you press "Assign appointments". The label belongs to the player, not to one event:
+it stays for the next events until you remove it. Players do not see who is a VIP.
 
 **A player forgot the PIN?** Use "Reset a player's PIN" on the admin page. The player then chooses a new
 PIN at `/my`. After 5 wrong attempts a PIN is blocked for 15 minutes, and after 30 wrong attempts in one
@@ -67,9 +92,13 @@ day until the next day; a reset lifts the block.
    - Research: speedup minutes × 30 + TrueGold Dust × 1,000
    - Troop Training: speedup minutes × 90
    - Construction + Research (Day 5): the construction and research scores added up
-2. **Rank.** Registrations are sorted from the highest score down.
-3. **Assign.** Starting at the top, each player gets a free slot out of the times they ticked.
-4. **Protect.** Locked appointments are never moved, even when a higher-scoring player signs up later.
+2. **Rank.** VIP players come first. Within the VIPs, and within everyone else, registrations are sorted
+   from the highest score down.
+3. **Assign.** Starting at the top, each player gets a free slot out of the times they ticked: one of
+   their favorite times when one is still free, otherwise any of their times. When there is a choice,
+   the planner picks the slot the fewest other players asked for.
+4. **Protect.** Locked appointments are never moved, even when a VIP or a higher-scoring player signs up
+   later.
 
 ---
 
@@ -113,10 +142,11 @@ Open `http://localhost:12348`; the admin page is at `http://localhost:12348/admi
 | Variable | Meaning |
 | :--- | :--- |
 | `SECRET_KEY` | Long random text that signs sessions and protects the PINs. Required when hosted. **Do not change it later**: all PINs and logins would stop working. |
-| `ADMIN_PASSWORD` | The shared admin password for `/admin`. Required when hosted. |
+| `ADMIN_PASSWORD` | The password of the main admin account `admin` at `/admin`. Required when hosted. |
 | `MIGHTPULSE_API_KEY` | Optional. Enables the player lookup (https://api.mightpulse.com). |
 | `ADMIN_SESSION_HOURS` | Optional. How long an admin stays logged in and a phone remembers a player. Default 168 (7 days). |
 | `ENABLE_SCREENSHOT_UPLOAD` | Optional. `true` lets players add a backpack screenshot for verification. |
+| `AUTO_LANGUAGE` | Optional. `false` makes every first-time visitor start in English instead of the language of their phone. |
 | `DATABASE_PATH` | Where the SQLite database is stored. Default `data/planner.db`. |
 | `PIN_MAX_FAILURES`, `PIN_MAX_FAILURES_PER_VISITOR`, `PIN_MAX_FAILURES_PER_DAY` | Optional. Wrong PIN attempts allowed per player per 15 minutes (5), per visitor per 15 minutes (20) and per player per day (30). |
 
@@ -133,11 +163,13 @@ On Railway and Azure, see the hosting guides above.
 
 ## Security
 
-- **Admin login:** `/admin` asks for the shared `ADMIN_PASSWORD` and keeps admins logged in with a signed
+- **Admin login:** `/admin` asks for a username and password and keeps admins logged in with a signed
   session cookie (no secrets in links). Five wrong attempts block further tries from that address for
   15 minutes.
-- **Player PINs** are stored as salted hashes, never in readable form, and are never written to the logs.
-- **Audit log:** sign-ups, changes, PIN resets and admin actions are written to `logs/audit.log`.
+- **Passwords of the other admins and player PINs** are stored as salted hashes, never in readable form,
+  and are never written to the logs.
+- **Audit log:** sign-ups, changes, PIN resets and admin actions (with the admin's name) are written to
+  `logs/audit.log`. Only the main account can read it on the admin page.
 
 ---
 

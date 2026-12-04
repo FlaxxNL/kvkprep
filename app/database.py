@@ -151,6 +151,37 @@ def init_db():
             if "duplicate column name" not in str(e):
                 raise
 
+    # Up to three of the player's time slots that suit them best (JSON list)
+    if "favorite_slots" not in columns:
+        try:
+            cursor.execute("ALTER TABLE submissions ADD COLUMN favorite_slots TEXT")
+        except sqlite3.OperationalError as e:
+            if "duplicate column name" not in str(e):
+                raise
+
+    # VIP players: first in line when slots are handed out. The label belongs
+    # to the player, not to one event, and stays until an admin removes it.
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS vip_players (
+            player_id TEXT PRIMARY KEY,
+            added_by TEXT,
+            added_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+
+    # Extra admin accounts. The main account "admin" is not in this table:
+    # its password is the ADMIN_PASSWORD environment variable.
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS admin_users (
+            username TEXT PRIMARY KEY,
+            salt TEXT NOT NULL,
+            password_hash TEXT NOT NULL,
+            created_by TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            last_login TIMESTAMP DEFAULT NULL
+        )
+    """)
+
     # 3. Ensure 'assignments' table exists and has the correct schema
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS assignments (
