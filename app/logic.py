@@ -96,6 +96,10 @@ def run_distribution_algorithm(event_uid, day_type=None):
             (event_uid,),
         )
 
+    vip_ids = {
+        str(row[0]) for row in db.execute("SELECT player_id FROM vip_players").fetchall()
+    }
+
     # Loop through each active day and run the distribution for it
     for current_day_type in active_days:
         # 1. Preparation for the current day_type
@@ -110,6 +114,11 @@ def run_distribution_algorithm(event_uid, day_type=None):
             "SELECT * FROM submissions WHERE event_uid = ? AND day_type = ? ORDER BY resources DESC, timestamp ASC",
             (event_uid, current_day_type),
         ).fetchall()
+        # VIP players go first; within both groups the order stays: highest
+        # score first, earliest sign-up first on a tie.
+        submissions = sorted(
+            submissions, key=lambda sub: 0 if str(sub["player_id"]) in vip_ids else 1
+        )
 
         # Fetch locked assignments specifically for this day_type
         locked_assignments_raw = db.execute(
@@ -175,10 +184,20 @@ def run_distribution_algorithm(event_uid, day_type=None):
             available_feasible = [s for s in feasible_slots if s not in taken_slots]
 
             if available_feasible:
-                # SMARTER LOGIC: Pick the slot with the LEAST overall demand
-                # This leaves high-demand slots for players who might ONLY be able to do those slots.
-                # Tie-break by slot index.
-                best_slot = min(available_feasible, key=lambda s: (slot_demand[s], s))
+                # A favorite slot that is still free comes first. Otherwise any
+                # slot the player can make. In both cases: the slot with the
+                # LEAST overall demand, which leaves high-demand slots for
+                # players who can only do those. Tie-break by slot index.
+                try:
+                    favorites = json.loads(submission["favorite_slots"] or "[]")
+                except (json.JSONDecodeError, TypeError, IndexError, KeyError):
+                    favorites = []
+                if not isinstance(favorites, list):
+                    favorites = []
+                free_favorites = [s for s in available_feasible if s in favorites]
+                best_slot = min(
+                    free_favorites or available_feasible, key=lambda s: (slot_demand[s], s)
+                )
 
                 # Assign this slot to the player for this specific day
                 db.execute(

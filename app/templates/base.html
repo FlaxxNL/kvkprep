@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="{{ current_language }}" dir="{{ text_direction }}">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="color-scheme" content="dark">
+    <meta name="theme-color" content="#0b1120">
+    <title>{% block title %}{{ event.name }}{% endblock %}</title>
+    {% include 'analytics.html' %}
+    <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
+    <link rel="preload" href="{{ url_for('static', filename='fonts/geist-latin.woff2') }}" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="{{ url_for('static', filename='app.css', v=asset_version) }}">
+</head>
+<body>
+    <header class="topbar">
+        <a class="brand" href="{{ url_for('index') }}">
+            <span class="brand-name">{{ event.name }}</span>
+            {% if event.server_id %}<span class="badge">{{ t("pf_kingdom") }} #{{ event.server_id }}</span>{% endif %}
+        </a>
+        <details class="lang">
+            <summary aria-label="{{ t('language') }}">
+                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><ellipse cx="12" cy="12" rx="4" ry="9"/></svg>
+                <span>{{ supported_languages[current_language] }}</span>
+            </summary>
+            <ul class="lang-list">
+                {% for code, name in supported_languages.items() %}
+                <li><a href="{{ url_for('set_language', language=code, next=lang_next|default(request.path)) }}"
+                       lang="{{ code }}" {% if code == current_language %}aria-current="true"{% endif %}>{{ name }}</a></li>
+                {% endfor %}
+            </ul>
+        </details>
+    </header>
+
+    <nav class="nav" aria-label="{{ t('nav_label') }}">
+        <a href="{{ url_for('index') }}" {% if nav == 'signup' %}aria-current="page"{% endif %}>{{ t("nav_signup") }}</a>
+        <a href="{{ url_for('my_registration') }}" {% if nav == 'my' %}aria-current="page"{% endif %}>{{ t("nav_my") }}</a>
+        <a href="{{ url_for('schedule') }}" {% if nav == 'schedule' %}aria-current="page"{% endif %}>{{ t("nav_schedule") }}</a>
+    </nav>
+
+    <main class="page">
+        {% block content %}{% endblock %}
+    </main>
+
+    <script type="application/json" id="i18n">{{ js_strings|tojson }}</script>
+    <script src="{{ url_for('static', filename='app.js', v=asset_version) }}"></script>
+</body>
+</html>

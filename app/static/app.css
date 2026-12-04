@@ -1,0 +1,622 @@
+/* Player pages of the KvK planner: sign-up form, My registration, schedule.
+   Written mobile-first. Logical properties (inline-start/end) make the same
+   rules work for right-to-left languages; the few exceptions are marked
+   [dir="rtl"]. Arabic, Chinese and Korean text uses the phone's own font. */
+
+/* Geist (SIL Open Font License, see fonts/OFL.txt), served from this site */
+@font-face {
+    font-family: "Geist";
+    font-style: normal;
+    font-weight: 100 900;
+    font-display: swap;
+    src: url("fonts/geist-latin.woff2") format("woff2-variations"), url("fonts/geist-latin.woff2") format("woff2");
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+    font-family: "Geist";
+    font-style: normal;
+    font-weight: 100 900;
+    font-display: swap;
+    src: url("fonts/geist-latin-ext.woff2") format("woff2-variations"), url("fonts/geist-latin-ext.woff2") format("woff2");
+    unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+    font-family: "Geist";
+    font-style: normal;
+    font-weight: 100 900;
+    font-display: swap;
+    src: url("fonts/geist-cyrillic.woff2") format("woff2-variations"), url("fonts/geist-cyrillic.woff2") format("woff2");
+    unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+
+:root {
+    --bg: #0b1120;
+    --surface: #141c2f;
+    --surface-2: #1d2740;
+    --line: #2c3a5a;
+    --text: #e8ecf4;
+    --muted: #9aa6bf;
+    --gold: #fbbf24;
+    --gold-soft: rgba(251, 191, 36, 0.14);
+    --gold-ink: #1b1400;
+    --ok: #34d399;
+    --ok-soft: rgba(52, 211, 153, 0.14);
+    --danger: #fca5a5;
+    --danger-soft: rgba(248, 113, 113, 0.14);
+    --info: #93c5fd;
+    --info-soft: rgba(96, 165, 250, 0.13);
+    --radius: 14px;
+    --radius-small: 10px;
+    --tap: 48px;
+    --font: "Geist", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans",
+        "PingFang SC", "Microsoft YaHei", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans Arabic", Arial, sans-serif;
+}
+
+/* Traditional Chinese: the phone's Traditional font before the Simplified one */
+html[lang="zh-Hant"] {
+    --font: "Geist", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans",
+        "PingFang TC", "PingFang HK", "Microsoft JhengHei", "Noto Sans TC", "Noto Sans CJK TC", Arial, sans-serif;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    color-scheme: dark;
+}
+
+body {
+    margin: 0;
+    min-height: 100vh;
+    min-height: 100dvh;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font);
+    font-size: 16px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    overflow-wrap: anywhere;
+}
+
+h1, h2, h3, p, ul, dl, dd, fieldset, legend { margin: 0; padding: 0; }
+ul { list-style: none; }
+fieldset { border: 0; min-width: 0; }
+a { color: var(--gold); text-underline-offset: 3px; }
+img { max-width: 100%; }
+[hidden] { display: none !important; }
+button, input, select, textarea { font: inherit; color: inherit; }
+:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+
+/* Shown only when the page's script is running */
+html:not(.js) .js-only { display: none !important; }
+
+/* ---------- Layout ---------- */
+.topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    max-width: 680px;
+    margin-inline: auto;
+    padding: 12px 16px 8px;
+    padding-top: calc(12px + env(safe-area-inset-top));
+}
+.brand {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 8px;
+    min-width: 0;
+    color: var(--text);
+    text-decoration: none;
+    font-weight: 700;
+    font-size: 1.05rem;
+    line-height: 1.25;
+}
+.badge {
+    display: inline-block;
+    padding: 2px 9px;
+    border: 1px solid rgba(251, 191, 36, 0.45);
+    border-radius: 999px;
+    color: var(--gold);
+    font-size: 0.75rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.lang { position: relative; flex: none; }
+.lang summary {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 40px;
+    padding: 6px 12px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--surface);
+    color: var(--muted);
+    font-size: 0.875rem;
+    cursor: pointer;
+    list-style: none;
+    user-select: none;
+}
+.lang summary::-webkit-details-marker { display: none; }
+.lang[open] summary { color: var(--text); border-color: var(--gold); }
+.lang-list {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 6px);
+    z-index: 20;
+    min-width: 190px;
+    max-height: 70vh;
+    overflow-y: auto;
+    padding: 6px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface-2);
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
+}
+[dir="rtl"] .lang-list { right: auto; left: 0; }
+.lang-list a {
+    display: block;
+    padding: 11px 12px;
+    border-radius: 8px;
+    color: var(--text);
+    text-decoration: none;
+}
+.lang-list a:hover { background: var(--surface); }
+.lang-list a[aria-current] { color: var(--gold); font-weight: 600; }
+
+.nav {
+    display: flex;
+    gap: 6px;
+    max-width: 680px;
+    margin-inline: auto;
+    padding: 4px 16px 0;
+}
+.nav a {
+    flex: 1 1 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 42px;
+    padding: 6px 8px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    color: var(--muted);
+    font-size: 0.875rem;
+    font-weight: 500;
+    line-height: 1.2;
+    text-align: center;
+    text-decoration: none;
+    /* A long word (Polish "Harmonogram") makes its own tab wider instead of being cut in two */
+    overflow-wrap: break-word;
+}
+.nav a[aria-current] { border-color: var(--gold); background: var(--gold-soft); color: var(--gold); font-weight: 600; }
+
+.page {
+    max-width: 680px;
+    margin-inline: auto;
+    padding: 20px 16px 40px;
+    padding-bottom: calc(40px + env(safe-area-inset-bottom));
+}
+
+/* ---------- Text ---------- */
+.h1 { font-size: 1.6rem; line-height: 1.2; font-weight: 700; letter-spacing: -0.01em; margin-bottom: 14px; }
+.lead { color: var(--muted); margin-bottom: 16px; }
+.sub { font-size: 1.02rem; font-weight: 600; margin-top: 22px; margin-bottom: 4px; }
+.hint { color: var(--muted); font-size: 0.875rem; margin-top: 4px; }
+.muted { color: var(--muted); }
+.small { font-size: 0.875rem; }
+.center { text-align: center; }
+.nowrap { white-space: nowrap; }
+.tag { color: var(--gold); font-weight: 600; }
+
+/* ---------- Cards and notices ---------- */
+.card {
+    margin-bottom: 14px;
+    padding: 18px 16px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+}
+.card-title { font-size: 1.2rem; line-height: 1.25; font-weight: 700; margin-bottom: 8px; }
+.card-title:focus { outline: none; }
+
+.notice {
+    margin-bottom: 14px;
+    padding: 12px 14px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-small);
+    font-size: 0.95rem;
+}
+.notice > * + * { margin-top: 8px; }
+.notice ul { list-style: disc; padding-inline-start: 20px; }
+.notice-error { border-color: rgba(248, 113, 113, 0.55); background: var(--danger-soft); color: var(--danger); }
+.notice-ok { border-color: rgba(52, 211, 153, 0.5); background: var(--ok-soft); color: var(--ok); }
+.notice-info { border-color: rgba(96, 165, 250, 0.45); background: var(--info-soft); color: var(--info); }
+.step-error { margin-top: 10px; }
+
+.closing {
+    margin-bottom: 14px;
+    padding: 12px 14px;
+    border: 1px solid rgba(251, 191, 36, 0.4);
+    border-radius: var(--radius-small);
+    background: var(--gold-soft);
+    font-size: 0.9rem;
+    text-align: center;
+}
+.closing-label { color: var(--gold); font-weight: 600; }
+.closing-countdown { margin-top: 2px; font-size: 1.1rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+.success {
+    margin-bottom: 16px;
+    padding: 22px 16px;
+    border: 1px solid rgba(52, 211, 153, 0.55);
+    border-radius: var(--radius);
+    background: var(--ok-soft);
+    text-align: center;
+}
+.success-icon { color: var(--ok); }
+.success-title { margin: 6px 0; font-size: 1.45rem; line-height: 1.2; font-weight: 700; color: var(--ok); }
+
+.closed { padding-block: 28px; }
+.closed-icon { color: var(--gold); margin-bottom: 8px; }
+
+/* ---------- Buttons ---------- */
+.btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: var(--tap);
+    padding: 10px 18px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--surface-2);
+    color: var(--text);
+    font-weight: 600;
+    line-height: 1.2;
+    text-align: center;
+    text-decoration: none;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+.btn:active { transform: translateY(1px); }
+.btn-primary { border-color: var(--gold); background: var(--gold); color: var(--gold-ink); }
+.btn-ghost { background: transparent; }
+.btn-small { min-height: 40px; padding: 6px 14px; font-size: 0.9rem; }
+.btn-block { width: 100%; }
+.btn[disabled] { opacity: 0.6; cursor: default; }
+.link { border: 0; background: none; padding: 10px; color: var(--muted); text-decoration: underline; cursor: pointer; }
+.stack { display: flex; flex-direction: column; gap: 10px; margin-top: 18px; }
+
+/* ---------- Form fields ---------- */
+.field { margin-top: 16px; }
+.field > label, .field > legend { display: block; margin-bottom: 6px; font-size: 0.95rem; font-weight: 600; }
+.input {
+    display: block;
+    width: 100%;
+    min-height: var(--tap);
+    padding: 10px 12px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-small);
+    background: var(--bg);
+    color: var(--text);
+    font-size: 16px; /* 16px or more: iPhones do not zoom in on focus */
+}
+.input::placeholder { color: #5f6c88; }
+.input:focus { outline: none; border-color: var(--gold); box-shadow: 0 0 0 3px var(--gold-soft); }
+.input[readonly] { background: var(--surface-2); color: var(--muted); }
+.status { margin-inline-start: 6px; font-size: 0.8rem; font-weight: 500; }
+.status-busy { color: var(--info); }
+.status-ok { color: var(--ok); }
+.status-warn { color: var(--gold); }
+
+.with-avatar, .with-button { display: flex; align-items: center; gap: 10px; }
+.with-avatar .input, .with-button .input { flex: 1 1 auto; min-width: 0; }
+.with-button .btn { flex: none; }
+
+.avatar {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 48px;
+    height: 48px;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: 50%;
+    background: var(--surface-2);
+    color: var(--muted);
+    font-weight: 700;
+}
+.avatar img { width: 100%; height: 100%; object-fit: cover; }
+
+.dhm { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.dhm label { display: block; }
+.dhm span { display: block; margin-top: 4px; color: var(--muted); font-size: 0.8rem; text-align: center; }
+.dhm .input { text-align: center; }
+
+/* ---------- Day choice ---------- */
+.daycards { display: grid; gap: 10px; margin-top: 14px; }
+.daycard { position: relative; display: block; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.daycard-input { position: absolute; top: 0; left: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.daycard-body {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 60px;
+    padding: 12px 14px;
+    border: 2px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--bg);
+    font-weight: 600;
+}
+.daycard-check {
+    flex: none;
+    width: 28px;
+    height: 28px;
+    border: 2px solid var(--line);
+    border-radius: 8px;
+    background: transparent center / 18px 18px no-repeat;
+}
+.daycard-input:checked + .daycard-body { border-color: var(--gold); background: var(--gold-soft); }
+.daycard-input:checked + .daycard-body .daycard-check {
+    border-color: var(--gold);
+    background-color: var(--gold);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231b1400' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E");
+}
+.daycard-input:focus-visible + .daycard-body { outline: 3px solid var(--gold); outline-offset: 2px; }
+
+/* ---------- Time zone switch ---------- */
+.tz { margin: 12px 0; }
+.segmented { display: flex; padding: 3px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
+.segmented button {
+    flex: 1 1 0;
+    min-height: 40px;
+    padding: 6px 8px;
+    border: 0;
+    border-radius: 9px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 0.9rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+.segmented button[aria-pressed="true"] { background: var(--surface-2); color: var(--gold); box-shadow: inset 0 0 0 1px var(--line); }
+
+/* ---------- Time slots ---------- */
+/* A time range always reads from left to right (04:00–04:30), also inside
+   right-to-left text. The pages set dir="ltr" on it; this covers the rest. */
+.t { white-space: nowrap; font-variant-numeric: tabular-nums; direction: ltr; unicode-bidi: isolate; }
+.t[data-shift]::after {
+    content: attr(data-shift);
+    margin-inline-start: 3px;
+    font-size: 0.7em;
+    font-weight: 700;
+    vertical-align: super;
+    opacity: 0.8;
+}
+.slot-count { margin-inline-start: 6px; color: var(--gold); font-size: 0.85rem; font-weight: 600; }
+.slot-block { margin-top: 14px; }
+.slot-block-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 6px;
+    color: var(--muted);
+    font-size: 0.85rem;
+    font-weight: 600;
+}
+.chip-btn {
+    min-height: 34px;
+    padding: 4px 14px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--text);
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+.slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 6px; }
+.slot { position: relative; display: block; cursor: pointer; -webkit-tap-highlight-color: transparent; -webkit-user-select: none; user-select: none; }
+.slot input { position: absolute; top: 0; left: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.slot .t {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 46px;
+    padding: 4px 0;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-small);
+    background: var(--bg);
+    font-size: 0.82rem; /* 00:00–00:30 must fit in a 92px wide chip (3 per row on a 360px phone) */
+    font-weight: 500;
+}
+/* In a chip the day mark sits in the corner, so the time itself keeps its room */
+.slot .t[data-shift]::after {
+    position: absolute;
+    top: 1px;
+    right: 5px;
+    margin: 0;
+    font-size: 0.6rem;
+    line-height: 1.3;
+    vertical-align: baseline;
+}
+.slot input:checked + .t { border-color: var(--gold); background: var(--gold); color: var(--gold-ink); font-weight: 600; }
+.slot input:focus-visible + .t { outline: 3px solid var(--gold); outline-offset: 2px; }
+
+/* Favorite times: the ticked times once more, as chips with a star */
+.favorites { margin-top: 6px; }
+.fav-slots { margin-top: 10px; }
+.fav { position: relative; display: block; cursor: pointer; -webkit-tap-highlight-color: transparent; -webkit-user-select: none; user-select: none; }
+.fav input { position: absolute; top: 0; left: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.fav .t {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 46px;
+    padding: 4px 0;
+    border: 1px dashed var(--line);
+    border-radius: var(--radius-small);
+    background: var(--bg);
+    font-size: 0.82rem;
+    font-weight: 500;
+}
+.fav .t::before {
+    content: "\2606"; /* open star */
+    position: absolute;
+    top: 1px;
+    left: 5px;
+    color: var(--muted);
+    font-size: 0.62rem;
+    line-height: 1.3;
+}
+.fav .t[data-shift]::after {
+    position: absolute;
+    top: 1px;
+    right: 5px;
+    margin: 0;
+    font-size: 0.6rem;
+    line-height: 1.3;
+    vertical-align: baseline;
+}
+.fav input:checked + .t { border: 1px solid var(--gold); background: var(--gold-soft); color: var(--gold); font-weight: 600; }
+.fav input:checked + .t::before { content: "\2605"; color: var(--gold); } /* filled star */
+.fav input:disabled { cursor: default; }
+.fav input:disabled + .t { opacity: 0.45; }
+.fav input:focus-visible + .t { outline: 3px solid var(--gold); outline-offset: 2px; }
+.ranges-favorite .t { border-color: rgba(251, 191, 36, 0.55); color: var(--gold); }
+
+/* ---------- Step-by-step form ---------- */
+.progress { height: 6px; margin-bottom: 6px; overflow: hidden; border-radius: 999px; background: var(--surface-2); }
+.progress-bar { width: 0; height: 100%; border-radius: 999px; background: var(--gold); transition: width 0.25s ease; }
+.progress-text { margin-bottom: 12px; color: var(--muted); font-size: 0.85rem; font-weight: 600; }
+
+.wizard .step { display: none; }
+.wizard .step.is-current { display: block; }
+
+.actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 10;
+    display: flex;
+    gap: 10px;
+    margin: 18px -16px 0;
+    padding: 12px 16px;
+    padding-bottom: calc(12px + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--line);
+    background: rgba(11, 17, 32, 0.94);
+}
+.actions .btn { flex: 1 1 0; }
+.actions #btn-back { flex: 0 0 34%; padding-inline: 10px; } /* room for "Indietro", "Wstecz" on a 320px phone */
+
+/* Without the script everything is on one page: show a day only when it is ticked */
+.signup:not(.wizard):has(#day-construction:not(:checked)) [data-day="construction"],
+.signup:not(.wizard):has(#day-research:not(:checked)) [data-day="research"],
+.signup:not(.wizard):has(#day-training:not(:checked)) [data-day="training"],
+.signup:not(.wizard):has(#day-combo:not(:checked)) [data-day="combo"] { display: none; }
+.signup:not(.wizard) [data-step="review"] { display: none; }
+
+/* ---------- Check and send, My registration ---------- */
+.review-block { padding: 12px 0; border-top: 1px solid var(--line); }
+.review-block:first-child { border-top: 0; padding-top: 4px; }
+.review-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 4px; }
+.review-title { font-weight: 700; }
+
+.facts > div { display: flex; gap: 12px; justify-content: space-between; padding: 7px 0; border-top: 1px solid var(--line); }
+.facts > div:first-child { border-top: 0; }
+.facts dt { flex: none; max-width: 45%; color: var(--muted); font-size: 0.9rem; }
+.facts dd { text-align: end; font-weight: 600; font-variant-numeric: tabular-nums; }
+.ranges { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 6px; }
+.ranges .t { padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); font-size: 0.82rem; font-weight: 500; }
+
+.who { display: flex; align-items: center; gap: 12px; }
+.who-text { min-width: 0; }
+.who-name { font-size: 1.1rem; font-weight: 700; line-height: 1.25; }
+
+.assigned {
+    margin: 10px 0 12px;
+    padding: 12px 14px;
+    border: 1px solid rgba(251, 191, 36, 0.5);
+    border-radius: var(--radius-small);
+    background: var(--gold-soft);
+    text-align: center;
+}
+.assigned-label { color: var(--muted); font-size: 0.8rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+.assigned-time { font-size: 1.5rem; font-weight: 700; line-height: 1.3; color: var(--gold); }
+.assigned-state { color: var(--muted); font-size: 0.85rem; }
+.assigned-confirmed { border-color: rgba(52, 211, 153, 0.55); background: var(--ok-soft); }
+.assigned-confirmed .assigned-time, .assigned-confirmed .assigned-state { color: var(--ok); }
+
+/* ---------- Schedule ---------- */
+.tabs { display: flex; gap: 6px; margin-bottom: 12px; padding-bottom: 4px; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+.tabs::-webkit-scrollbar { display: none; }
+.tabs button {
+    flex: none;
+    min-height: 42px;
+    padding: 6px 14px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--surface);
+    color: var(--muted);
+    font-size: 0.88rem;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+}
+.tabs button[aria-selected="true"] { border-color: var(--gold); background: var(--gold-soft); color: var(--gold); }
+.js .sched[hidden] { display: none; }
+
+.sched-list { margin-top: 10px; }
+.sched-row { display: flex; align-items: stretch; gap: 10px; padding: 4px 0; border-top: 1px solid var(--line); }
+.sched-row:first-child { border-top: 0; }
+.sched-time { flex: none; display: flex; align-items: center; min-width: 7.6em; color: var(--muted); font-size: 0.85rem; }
+.sched-free { display: flex; align-items: center; min-height: 36px; color: #55627f; font-size: 0.85rem; }
+.sched-player {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    min-height: 46px;
+    padding: 5px 10px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    text-align: start;
+    cursor: pointer;
+}
+.sched-name { font-weight: 600; line-height: 1.25; }
+.sched-state { color: var(--muted); font-size: 0.75rem; }
+.is-confirmed .sched-state { color: var(--ok); }
+.is-me .sched-player { border-color: var(--gold); background: var(--gold-soft); }
+.is-me .sched-time { color: var(--gold); font-weight: 700; }
+
+/* ---------- Right-to-left languages (Arabic) ---------- */
+/* Arabic letters are joined, so extra or negative letter spacing is switched
+   off, and lines get a little more room for the marks above and below. */
+[dir="rtl"] .h1,
+[dir="rtl"] .assigned-label { letter-spacing: 0; }
+[dir="rtl"] .h1 { line-height: 1.4; }
+[dir="rtl"] .card-title,
+[dir="rtl"] .who-name,
+[dir="rtl"] .sched-name { line-height: 1.5; }
+
+@media (min-width: 560px) {
+    .h1 { font-size: 1.9rem; }
+    .card { padding: 22px; }
+    .daycards { grid-template-columns: 1fr 1fr; }
+    .actions { margin-inline: 0; border: 1px solid var(--line); border-radius: var(--radius); bottom: 12px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    * { transition: none !important; scroll-behavior: auto !important; }
+}

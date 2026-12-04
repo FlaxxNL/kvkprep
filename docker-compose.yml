@@ -10,7 +10,7 @@ services:
       - .env
     environment:
       - DATABASE_PATH=/app/data/planner.db
-      - SUPERADMIN_SECRET=${SUPERADMIN_SECRET}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD}
       - SECRET_KEY=${SECRET_KEY}
     dns:
       - 8.8.8.8

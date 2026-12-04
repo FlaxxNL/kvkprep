@@ -1,0 +1,26 @@
+{% extends 'base.html' %}
+{% from '_parts.html' import utc_time with context %}
+{% set nav = 'signup' %}
+{% set lang_next = url_for('index') %}
+
+{% block title %}{{ t("closed_title") }} · {{ event.name }}{% endblock %}
+
+{% block content %}
+<section class="card center closed">
+    <svg viewBox="0 0 48 48" width="56" height="56" aria-hidden="true" class="closed-icon"><rect x="10" y="21" width="28" height="20" rx="4" fill="currentColor" opacity=".18"/><rect x="10" y="21" width="28" height="20" rx="4" fill="none" stroke="currentColor" stroke-width="3"/><path d="M16 21v-5a8 8 0 0 1 16 0v5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
+    <h1 class="h1">{{ t("closed_title") }}</h1>
+    <p class="lead">{{ t("closed_text") }}</p>
+    {% if event.closes_at and event.switched_on %}
+    <p class="muted small">{{ t("reg_closes") }}: {{ utc_time(event.closes_at) }}</p>
+    {% endif %}
+</section>
+
+{% if remembered %}
+<div class="notice notice-info">{{ t_html("pf_device_registered", name=remembered.player_name) }}</div>
+{% endif %}
+
+<div class="stack">
+    <a class="btn btn-primary" href="{{ url_for('schedule') }}">{{ t("view_schedule") }}</a>
+    <a class="btn btn-ghost" href="{{ url_for('my_registration') }}">{{ t("nav_my") }}</a>
+</div>
+{% endblock %}
