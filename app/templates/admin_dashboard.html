@@ -31,17 +31,31 @@
             min-height: 80px;
             position: relative;
             font-size: 0.75rem;
+            /* Lets the time label below adapt to the width of its own cell. */
+            container-type: inline-size;
         }
+        /* Time label of a heatmap cell. Every cell shows it the same way:
+           narrow cell = start above end, wide cell = "04:00-04:30" on one line.
+           Digits all get the same width, so no single label wraps on its own. */
         .slot-time {
             font-weight: bold;
-            font-size: 0.8rem;
+            font-size: 0.7rem;
+            font-size: clamp(0.6rem, 22cqw, 0.75rem);
+            font-variant-numeric: tabular-nums;
+            white-space: nowrap;
             text-align: center;
             padding: 2px;
             background-color: #1F2937;
             position: relative;
             z-index: 10;
-            line-height: 1.1;
-            overflow-wrap: anywhere;
+            line-height: 1.15;
+        }
+        .slot-time span { display: block; }
+        .slot-time .slot-dash { display: none; }
+        @container (min-width: 5.25rem) {
+            .slot-time { font-size: clamp(0.7rem, 12.5cqw, 0.8rem); }
+            .slot-time span,
+            .slot-time .slot-dash { display: inline; }
         }
         .slot-content {
             position: relative;
@@ -334,7 +348,8 @@
                             </a>
                         </div>
                     </div>
-                    <div class="grid grid-cols-7 gap-1">
+                    {# 48 slots: 6 per row, so every row is exactly 3 hours. 49 slots: 7 x 7. #}
+                    <div class="grid {{ 'grid-cols-7' if slot_labels|length % 7 == 0 else 'grid-cols-6' }} gap-1">
                         {% for i in range(slot_labels|length) %}
                             {% set current_assignment = assignments.get(day, {}).get(i) %}
                             {% set day_slot_density = slot_density.get(day, []) %}
@@ -345,7 +360,7 @@
                                  style="background-color: rgba(30, 64, 175, {{ density }});"
                                  onclick="selectSlot('{{ day }}', {{ i }})"
                                  title="Potential Players: {% for p in potential_players %}[{{ p.alliance_name }}] {{ p.player_name }} ({{ '%.0f'|format(p.resources) }} pts){{ ', ' if not loop.last }}{% else %}None{% endfor %}">
-                                <div class="slot-time rounded-t">{{ slot_labels[i] }}</div>
+                                <div class="slot-time rounded-t"><span>{{ slot_labels[i][:5] }}</span><span class="slot-dash">-</span><span>{{ slot_labels[i][-5:] }}</span></div>
                                 {% if current_assignment %}
                                     <div class="slot-content">
                                         <p class="font-bold text-xs">[{{ current_assignment.alliance_name }}] {{ current_assignment.player_name }}</p>
