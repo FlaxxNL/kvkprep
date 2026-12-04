@@ -100,6 +100,19 @@ def init_db():
         )
     """)
 
+    # Player PINs: protect a registration against changes by someone else.
+    # One PIN per player per event, stored as a salted hash (see app/pins.py).
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS player_pins (
+            event_uid TEXT NOT NULL,
+            player_id TEXT NOT NULL,
+            salt TEXT NOT NULL,
+            pin_hash TEXT NOT NULL,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (event_uid, player_id)
+        )
+    """)
+
     # 2. Ensure 'submissions' table exists and has the correct schema
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS submissions (

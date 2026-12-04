@@ -131,11 +131,44 @@
                            style="color-scheme: dark"
                            class="block w-full bg-kvk-gray-700 border-kvk-gray-700 rounded-md text-gray-200">
                 </div>
+                <div class="md:col-span-2 lg:col-span-5">
+                    <input type="hidden" name="days_present" value="1">
+                    <span class="block text-sm font-medium text-gray-300 mb-1">Days players can sign up for</span>
+                    <div class="flex flex-wrap gap-x-5 gap-y-2">
+                        {% for day_key, day_label in [('construction', 'Day 1: Construction'), ('research', 'Day ' ~ research_day_number('research', event.active_days) ~ ': Research'), ('training', 'Day 4: Troop Training'), ('combo', 'Day 5: Construction + Research')] %}
+                        <label class="inline-flex items-center gap-2 text-sm text-gray-200">
+                            <input type="checkbox" name="active_day" value="{{ day_key }}" {% if event.active_days.get(day_key) %}checked{% endif %}
+                                   class="rounded bg-kvk-gray-700 border-kvk-gray-600">
+                            {{ day_label }}
+                        </label>
+                        {% endfor %}
+                    </div>
+                    <p class="text-xs text-gray-400 mt-1">A day that is switched off disappears from the sign-up form, the schedule and this page. Its sign-ups are kept and return when you switch the day on again.</p>
+                </div>
                 <div class="md:col-span-2 lg:col-span-5 flex flex-wrap items-center gap-3">
                     <button type="submit" class="bg-kvk-gold text-kvk-gray-900 font-bold py-2 px-5 rounded-md hover:bg-amber-500 transition duration-300">Save settings</button>
                     <span id="closes-local" class="text-sm text-gray-400"></span>
                 </div>
             </form>
+
+            <details class="mt-5 border-t border-kvk-gray-700 pt-4">
+                <summary class="cursor-pointer text-sm font-semibold text-gray-200 hover:text-kvk-gold">Reset a player's PIN</summary>
+                <p class="text-sm text-gray-400 mt-2">
+                    For a player who forgot the PIN. The registration stays as it is. Afterwards the player opens "My registration",
+                    enters the Player ID with a new PIN of their choice, and that becomes the new PIN.
+                </p>
+                <form action="{{ url_for('admin_reset_pin') }}" method="POST" data-no-ajax
+                      onsubmit="return confirm('Reset the PIN of this player?');"
+                      class="flex flex-wrap items-end gap-3 mt-3">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <div>
+                        <label for="reset-pin-player" class="block text-sm font-medium text-gray-300 mb-1">Player ID</label>
+                        <input type="text" id="reset-pin-player" name="player_id" inputmode="numeric" pattern="\d+" required
+                               class="block w-48 bg-kvk-gray-700 border-kvk-gray-700 rounded-md text-gray-200">
+                    </div>
+                    <button type="submit" class="bg-kvk-gray-700 text-white font-bold py-2 px-5 rounded-md hover:bg-kvk-gray-600 border border-kvk-gray-600">Reset PIN</button>
+                </form>
+            </details>
 
             <details class="mt-5 border-t border-kvk-gray-700 pt-4">
                 <summary class="cursor-pointer text-sm font-semibold text-gray-200 hover:text-kvk-gold">Start a new event (empty sign-up list)</summary>

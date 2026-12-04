@@ -1,1462 +1,183 @@
-<!DOCTYPE html>
-<html lang="{{ current_language }}" class="dark">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{{ t("pf_title") }} {{ event.name }}</title>
+{% extends 'base.html' %}
+{% from '_parts.html' import tz_switch, closing_banner, time_range with context %}
+{% set nav = 'my' if edit else 'signup' %}
+{% set lang_next = url_for('my_edit') if edit else url_for('index') %}
+{% set f = form.fields %}
 
-    {% include 'analytics.html' %}
+{% block title %}{{ t("pf_title") }} {{ event.name }}{% endblock %}
 
-    <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
-    <script src="{{ url_for('static', filename='tailwind.js') }}"></script>
+{% block content %}
+<h1 class="h1">{{ t("edit_heading") if edit else t("pf_heading") }}</h1>
 
-    <script>
-        tailwind.config = {
-            darkMode: 'class',
-            theme: {
-                extend: {
-                    colors: {
-                        'kvk-gold': '#FBBF24',
-                        'kvk-gray': {
-                            700: '#374151',
-                            800: '#1F2937',
-                            900: '#111827',
-                        },
-                    }
-                }
-            }
-        }
-    </script>
+{{ closing_banner(event, server_now_ms) }}
 
-    <style>
-        .slot {
-            border: 1px solid #374151;
-            position: relative;
-            cursor: pointer;
-            user-select: none;
-            transition: background-color 0.2s;
-            border-radius: 0.25rem;
-        }
+{% if remembered and not edit %}
+<div class="notice notice-info">
+    <p>{{ t("pf_already_registered") }} <strong>{{ remembered.player_name }}</strong>.</p>
+    <p><a class="btn btn-small" href="{{ url_for('my_registration') }}">{{ t("nav_my") }}</a></p>
+    <p class="hint">{{ t("pf_another_account") }}</p>
+</div>
+{% endif %}
 
-        .slot:before {
-            content: "";
-            display: block;
-            padding-top: 100%;
-        }
+{% if errors %}
+<div id="server-errors" class="notice notice-error" role="alert">
+    <strong>{{ t("pf_err_heading") }}</strong>
+    <ul>{% for error in errors %}<li>{{ error.message }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
 
-        .slot.selected {
-            background-color: #FBBF24;
-            border-color: #FBBF24;
-        }
+<form id="signup" class="signup" action="{{ url_for('submit') }}" method="POST" novalidate autocomplete="off"
+      data-error-step="{{ error_step }}" data-edit="{{ '1' if edit else '0' }}" data-lookup="{{ '1' if player_lookup_enabled() else '0' }}"
+      {% if enable_screenshot_upload %}enctype="multipart/form-data"{% endif %}>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 
-        .slot.selected .slot-content {
-            color: #111827;
-        }
+    <div class="progress js-only" aria-hidden="true"><div id="progress-bar" class="progress-bar"></div></div>
+    <p id="progress-text" class="progress-text js-only"></p>
 
-        .slot-content {
-            position: absolute;
-            top: 0;
-            left: 0;
-            right: 0;
-            bottom: 0;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 0.7rem;
-            line-height: 1.1;
-            text-align: center;
-            overflow-wrap: anywhere;
-            padding: 2px;
-        }
-    </style>
-</head>
+    <!-- Step: who are you -->
+    <section class="step card" data-step="who">
+        <h2 class="card-title" tabindex="-1">{{ t("pf_your_info") }}</h2>
+        <p class="notice notice-error step-error" role="alert" hidden></p>
 
-<body class="bg-kvk-gray-900 text-gray-200 antialiased">
-
-    <div class="container mx-auto p-4 md:p-8 max-w-7xl">
-
-        <!-- Header -->
-        <header class="text-center mb-8">
-
-            <h1 class="text-4xl md:text-5xl font-bold text-kvk-gold">
-                {{ t("pf_heading") }}
-            </h1>
-
-            <p class="text-lg text-gray-400 mt-2 flex items-center justify-center gap-2 flex-wrap">
-                <span>{{ event.name }}</span>
-
-                {% if event.server_id %}
-                    <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-kvk-gray-800 text-kvk-gold border border-kvk-gold/40">
-                        {{ t("pf_kingdom") }} #{{ event.server_id }}
-                    </span>
-                {% endif %}
-            </p>
-
-        </header>
-
-
-        <!-- Closing time and link to the schedule -->
-        <div class="max-w-2xl mx-auto mb-8 text-center space-y-3">
-            {% if event.closes_at %}
-            <div id="closing-banner" data-closes-at="{{ event.closes_at }}" data-server-now="{{ server_now_ms }}"
-                 class="bg-kvk-gray-800 border border-kvk-gold/40 rounded-lg px-4 py-3 text-sm text-gray-200">
-                <span class="font-semibold text-kvk-gold">{{ t("reg_closes") }}:</span>
-                <span class="whitespace-nowrap">{{ event.closes_at|replace('T', ' ') }} UTC</span>
-                <span id="closing-local" class="text-gray-400 whitespace-nowrap"></span>
-                <div id="closing-countdown" class="mt-1 text-base font-bold text-gray-100"></div>
+        <div class="field">
+            <label for="player_id">{{ t("pf_player_id") }} <span id="fetch-status" class="status" aria-live="polite"></span></label>
+            <div class="with-avatar">
+                <input class="input" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="20" data-digits
+                       id="player_id" name="player_id" value="{{ f.get('player_id', '') }}"
+                       placeholder="{{ t('pf_player_id_ph') }}" required {% if edit %}readonly{% endif %}>
+                <span class="avatar" id="avatar-box" {% if not player_lookup_enabled() and not f.get('avatar_url') %}hidden{% endif %}><img id="player-avatar" alt="" referrerpolicy="no-referrer"
+                      {% if f.get('avatar_url') %}src="{{ f.get('avatar_url') }}"{% else %}hidden{% endif %}><span id="avatar-placeholder" aria-hidden="true" {% if f.get('avatar_url') %}hidden{% endif %}>?</span></span>
             </div>
-            {% endif %}
-            <a href="{{ url_for('schedule') }}" class="inline-block text-sm text-gray-300 hover:text-kvk-gold underline">
-                {{ t("view_schedule") }}
-            </a>
+            {% if not edit %}<p class="hint">{{ t("pf_player_id_help") }}</p>{% endif %}
+        </div>
+        <input type="hidden" name="avatar_url" id="avatar_url_input" value="{{ f.get('avatar_url', '') }}">
+
+        <div id="registered-hint" class="notice notice-info" hidden>
+            <p>{{ t("pf_id_registered") }}</p>
+            <p><a class="btn btn-small" href="{{ url_for('my_registration') }}">{{ t("nav_my") }}</a></p>
         </div>
 
+        <div class="field">
+            <label for="player_name">{{ t("pf_player_name") }}</label>
+            <input class="input" type="text" id="player_name" name="player_name" maxlength="60"
+                   value="{{ f.get('player_name', '') }}" placeholder="{{ t('pf_player_name_ph') }}" required>
+        </div>
 
-        <!-- Language -->
-        <section class="text-center mb-8">
+        <div class="field">
+            <label for="alliance_name">{{ t("pf_alliance") }} <span class="muted">({{ t("pf_optional") }})</span></label>
+            <input class="input" type="text" id="alliance_name" name="alliance_name" maxlength="20"
+                   value="{{ f.get('alliance_name', '') }}" placeholder="{{ t('pf_alliance_ph') }}">
+        </div>
 
-            <p class="text-sm text-gray-500 mb-3">
-                {{ t("language") }}
-            </p>
+        {% if not edit %}
+        <div class="field">
+            <label for="pin">{{ t("pin_label") }}</label>
+            <div class="with-button">
+                <input class="input" type="password" inputmode="numeric" pattern="[0-9]*" minlength="4" maxlength="8" data-digits
+                       id="pin" name="pin" autocomplete="off" placeholder="••••" required>
+                <button type="button" class="btn btn-ghost js-only" data-toggle-pin aria-controls="pin"
+                        data-show="{{ t('pin_show') }}" data-hide="{{ t('pin_hide') }}">{{ t("pin_show") }}</button>
+            </div>
+            <p class="hint">{{ t("pin_help") }}</p>
+        </div>
+        {% endif %}
 
-            <div class="flex flex-wrap justify-center gap-3">
+        {% if enable_screenshot_upload %}
+        <div class="field">
+            <label for="backpack_screenshot">{{ t("pf_screenshot") }}</label>
+            <input class="input" type="file" id="backpack_screenshot" name="backpack_screenshot" accept="image/png, image/jpeg, image/gif">
+            <p class="hint">{{ t("pf_screenshot_help") }}</p>
+        </div>
+        {% endif %}
+    </section>
 
-                {% for code, name in supported_languages.items() %}
+    <!-- Step: which days -->
+    <section class="step card" data-step="days">
+        <h2 class="card-title" tabindex="-1">{{ t("days_heading") }}</h2>
+        <p class="hint">{{ t("days_help") }}</p>
+        <p class="notice notice-error step-error" role="alert" hidden></p>
 
-                    <a href="{{ url_for('set_language', language=code, next=request.full_path) }}"
-                       class="px-3 py-2 rounded-lg transition
-                       {% if current_language == code %}
-                           bg-kvk-gold text-gray-900 font-bold
-                       {% else %}
-                           text-gray-300 hover:text-kvk-gold hover:bg-kvk-gray-700
-                       {% endif %}">
+        <div class="daycards">
+            {% for day in days %}
+            <label class="daycard">
+                <input type="checkbox" class="daycard-input" id="day-{{ day.key }}" name="days" value="{{ day.key }}"
+                       {% if day.key in form.days %}checked{% endif %}>
+                <span class="daycard-body"><span class="daycard-title">{{ day.title }}</span><span class="daycard-check" aria-hidden="true"></span></span>
+            </label>
+            {% endfor %}
+        </div>
+    </section>
 
-                        {% if code == "en" %}
-                            🇬🇧
-                        {% elif code == "tr" %}
-                            🇹🇷
-                        {% elif code == "ru" %}
-                            🇷🇺
-                        {% elif code == "uk" %}
-                            🇺🇦
-                        {% elif code == "es" %}
-                            🇪🇸
-                        {% elif code == "fr" %}
-                            🇫🇷
-                        {% elif code == "de" %}
-                            🇩🇪
-                        {% elif code == "pl" %}
-                            🇵🇱
-                        {% elif code == "it" %}
-                            🇮🇹
-                        {% elif code == "pt" %}
-                            🇵🇹
-                        {% elif code == "nl" %}
-                            🇳🇱
-                        {% endif %}
+    <!-- One step per day: resources and time slots -->
+    {% for day in days %}
+    {% set chosen_slots = form.slots.get(day.key, []) %}
+    <section class="step card step-day" data-step="{{ day.key }}" data-day="{{ day.key }}" data-title="{{ day.title }}">
+        <h2 class="card-title" tabindex="-1">{{ day.title }}</h2>
+        <p class="notice notice-error step-error" role="alert" hidden></p>
 
-                        {{ name }}
+        <h3 class="sub">{{ t("res_heading") }}</h3>
+        <p class="hint">{{ t("res_help_combo") if day.key == 'combo' else t("res_help") }}</p>
 
-                    </a>
-
+        {% for field in day.fields %}
+        {% if field.kind == 'time' %}
+        <fieldset class="field amount" data-kind="time" data-label="{{ t(field.label) }}">
+            <legend>{{ t(field.label) }}</legend>
+            <div class="dhm">
+                {% for part, unit in [('d', 'pf_days'), ('h', 'pf_hours'), ('m', 'pf_minutes')] %}
+                <label><input class="input" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="6" data-digits data-part="{{ part }}"
+                              name="{{ field.name }}_{{ part }}" value="{{ f.get(field.name ~ '_' ~ part, '') }}" placeholder="0"><span>{{ t(unit) }}</span></label>
                 {% endfor %}
-
             </div>
+        </fieldset>
+        {% else %}
+        <div class="field amount" data-kind="count" data-label="{{ t(field.label) }}">
+            <label for="in-{{ field.name }}">{{ t(field.label) }}</label>
+            <input class="input" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="9" data-digits
+                   id="in-{{ field.name }}" name="{{ field.name }}" value="{{ f.get(field.name, '') }}" placeholder="0">
+        </div>
+        {% endif %}
+        {% endfor %}
 
-            <p class="text-xs text-gray-600 mt-3">
-                {{ t("more_languages") }}
-            </p>
+        <h3 class="sub">{{ t("slots_heading") }} <span class="slot-count js-only"></span></h3>
+        <p class="hint">{{ t("slots_help") }}</p>
+        {{ tz_switch() }}
 
-        </section>
-
-
-        <!-- Submission Form -->
-        <form action="{{ url_for('submit') }}"
-              method="POST"
-              {% if enable_screenshot_upload %}enctype="multipart/form-data"{% endif %}
-              class="bg-kvk-gray-800 p-6 rounded-xl shadow-lg border border-kvk-gray-700">
-
-            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-
-
-            <!-- Player Information -->
-            <div class="p-4 border-b border-kvk-gray-700">
-
-                <h2 class="text-2xl font-bold text-gray-100 mb-4">
-                    {{ t("pf_your_info") }}
-                </h2>
-
-                <div class="grid grid-cols-1 md:grid-cols-3 gap-6 items-end">
-
-                    <!-- Player ID -->
-                    <div>
-
-                        <label for="player_id"
-                               class="block text-sm font-medium text-gray-300 mb-1">
-                            {{ t("pf_player_id") }}
-                            <span id="fetch-status" class="ml-2 text-xs font-normal"></span>
-                        </label>
-
-                        <input type="text"
-                               name="player_id"
-                               id="player_id"
-                               required
-                               pattern="\d*"
-                               inputmode="numeric"
-                               placeholder="{{ t('pf_player_id_ph') }}"
-                               class="block w-full bg-kvk-gray-700 border-kvk-gray-700 rounded-md shadow-sm text-gray-200 focus:border-kvk-gold focus:ring focus:ring-kvk-gold focus:ring-opacity-50">
-
-                    </div>
-
-
-                    <!-- Player Name (avatar filled in by the player lookup) -->
-                    <div class="flex items-end gap-3">
-
-                        {% if player_lookup_enabled() %}
-                        <div id="avatar-container" class="w-10 h-10 mb-0.5 rounded-full bg-kvk-gray-900 border border-kvk-gray-700 overflow-hidden flex-shrink-0 flex items-center justify-center">
-                            <img id="player-avatar" src="" alt="" class="w-full h-full object-cover hidden" referrerpolicy="no-referrer">
-                            <span id="avatar-placeholder" class="text-gray-500 text-xs font-semibold">?</span>
-                        </div>
-                        {% endif %}
-
-                        <div class="flex-grow">
-
-                        <label for="player_name"
-                               class="block text-sm font-medium text-gray-300 mb-1">
-                            {{ t("pf_player_name") }}
-                        </label>
-
-                        <input type="text"
-                               name="player_name"
-                               id="player_name"
-                               required
-                               placeholder="{{ t('pf_player_name_ph') }}"
-                               class="block w-full bg-kvk-gray-700 border-kvk-gray-700 rounded-md shadow-sm text-gray-200 focus:border-kvk-gold focus:ring focus:ring-kvk-gold focus:ring-opacity-50">
-
-                        </div>
-
-                    </div>
-
-
-                    <!-- Alliance -->
-                    <div>
-
-                        <label for="alliance_name"
-                               class="block text-sm font-medium text-gray-300 mb-1">
-                            {{ t("pf_alliance") }}
-                        </label>
-
-                        <input type="text"
-                               name="alliance_name"
-                               id="alliance_name"
-                               placeholder="{{ t('pf_alliance_ph') }}"
-                               class="block w-full bg-kvk-gray-700 border-kvk-gray-700 rounded-md shadow-sm text-gray-200 focus:border-kvk-gold focus:ring focus:ring-kvk-gold focus:ring-opacity-50">
-
-                    </div>
-
-                </div>
-
-
-                <input type="hidden" name="avatar_url" id="avatar_url_input">
-
-
-                <!-- Screenshot Upload -->
-                {% if enable_screenshot_upload %}
-
-                <div class="mt-6 border-t border-kvk-gray-700 pt-6">
-
-                    <label for="backpack_screenshot"
-                           class="block text-sm font-medium text-gray-300 mb-2">
-                        {{ t("pf_screenshot") }}
-                    </label>
-
-                    <div class="flex items-center gap-4 flex-wrap">
-
-                        <input type="file"
-                               name="backpack_screenshot"
-                               id="backpack_screenshot"
-                               accept="image/*"
-                               class="block w-full text-sm text-gray-400
-                               file:mr-4 file:py-2 file:px-4
-                               file:rounded-md file:border-0
-                               file:text-sm file:font-semibold
-                               file:bg-kvk-gray-700 file:text-kvk-gold
-                               hover:file:bg-kvk-gray-600 transition">
-
-                        <p class="text-xs text-gray-500 italic">
-                            {{ t("pf_screenshot_help") }}
-                        </p>
-
-                    </div>
-
-                </div>
-
-                {% endif %}
-
+        {% for block in slot_starts|batch(12) %}
+        {% set first_index = loop.index0 * 12 %}
+        <div class="slot-block">
+            <div class="slot-block-head">
+                {{ time_range(block[0], block[-1] + 30) }}
+                <button type="button" class="chip-btn js-only" data-block-toggle>{{ t("slots_all") }}</button>
             </div>
-
-
-            <!-- Event Days -->
-            <div class="mt-6 grid grid-cols-1 lg:grid-cols-3 gap-6">
-
-                {% for day in active_days %}
-
-
-                    <!-- Construction -->
-                    {% if day == 'construction' %}
-
-                    <div class="p-4 rounded-lg bg-kvk-gray-900 border border-kvk-gray-700">
-
-                        <h3 class="font-bold text-xl mb-2 text-amber-400">
-                            {{ t("pf_day_construction") }}
-                        </h3>
-
-                        <p class="text-xs text-gray-400 mb-4 italic">
-                            {{ t("pf_day_help") }}
-                        </p>
-
-
-                        <div class="space-y-4 mb-4">
-
-                            <!-- Speedups -->
-                            <div>
-
-                                <label class="block text-sm font-medium text-gray-300 mb-2">
-                                    {{ t("pf_speedups") }}
-                                </label>
-
-                                <div class="flex gap-2 mb-2">
-
-                                    <button type="button"
-                                            data-unit="days"
-                                            data-section="construction"
-                                            class="unit-btn flex-1 py-1 px-2 text-xs rounded border border-kvk-gray-700 bg-kvk-gray-700 text-gray-400 hover:bg-kvk-gray-600 transition">
-                                        {{ t("pf_days") }}
-                                    </button>
-
-                                    <button type="button"
-                                            data-unit="hours"
-                                            data-section="construction"
-                                            class="unit-btn flex-1 py-1 px-2 text-xs rounded border border-kvk-gray-700 bg-kvk-gray-700 text-gray-400 hover:bg-kvk-gray-600 transition">
-                                        {{ t("pf_hours") }}
-                                    </button>
-
-                                    <button type="button"
-                                            data-unit="minutes"
-                                            data-section="construction"
-                                            class="unit-btn flex-1 py-1 px-2 text-xs rounded border border-kvk-gold bg-kvk-gold text-kvk-gray-900 font-bold transition">
-                                        {{ t("pf_minutes") }}
-                                    </button>
-
-                                </div>
-
-
-                                <div id="input-group-construction"
-                                     class="grid grid-cols-3 gap-2">
-
-                                    <div class="hidden"
-                                         id="days-container-construction">
-
-                                        <label class="block text-[10px] uppercase text-gray-500 mb-1">
-                                            {{ t("pf_days") }}
-                                        </label>
-
-                                        <input type="number"
-                                               id="days-construction"
-                                               min="0"
-                                               placeholder="0"
-                                               class="dynamic-input w-full bg-kvk-gray-700 border-kvk-gray-700 rounded-md text-gray-200 text-sm">
-
-                                    </div>
-
-
-                                    <div class="hidden"
-                                         id="hours-container-construction">
-
-                                        <label class="block text-[10px] uppercase text-gray-500 mb-1">
-                                            {{ t("pf_hours") }}
-                                        </label>
-
-                                        <input type="number"
-                                               id="hours-construction"
-                                               min="0"
-                                               max="23"
-                                               placeholder="0"
-                                               class="dynamic-input w-full bg-kvk-gray-700 border-kvk-gray-700 rounded-md text-gray-200 text-sm">
-
-                                    </div>
-
-
-                                    <div id="minutes-container-construction">
-
-                                        <label class="block text-[10px] uppercase text-gray-500 mb-1">
-                                            {{ t("pf_minutes") }}
-                                        </label>
-
-                                        <input type="number"
-                                               id="mins-construction"
-                                               min="0"
-                                               placeholder="0"
-                                               class="dynamic-input w-full bg-kvk-gray-700 border-kvk-gray-700 rounded-md text-gray-200 text-sm">
-
-                                    </div>
-
-                                </div>
-
-                                <input type="hidden"
-                                       name="speedups-construction"
-                                       id="speedups-construction"
-                                       value="0">
-
-                            </div>
-
-
-                            <!-- TrueGold -->
-                            <div>
-
-                                <label for="truegold"
-                                       class="block text-sm font-medium text-gray-300">
-                                    {{ t("pf_truegold") }}
-                                </label>
-
-                                <input type="number"
-                                       name="truegold"
-                                       id="truegold"
-                                       min="0"
-                                       class="mt-1 block w-full bg-kvk-gray-700 border-kvk-gray-700 rounded-md text-gray-200">
-
-                            </div>
-
-
-                            <!-- Tempered TrueGold -->
-                            <div>
-
-                                <label for="tempered_truegold"
-                                       class="block text-sm font-medium text-gray-300">
-                                    {{ t("pf_tempered_truegold") }}
-                                </label>
-
-                                <input type="number"
-                                       name="tempered_truegold"
-                                       id="tempered_truegold"
-                                       min="0"
-                                       class="mt-1 block w-full bg-kvk-gray-700 border-kvk-gray-700 rounded-md text-gray-200">
-
-                            </div>
-
-                        </div>
-
-
-                        <div id="slot-grid-construction"
-                             class="grid grid-cols-7 gap-1 mb-4">
-
-                            {% for i in range(slot_labels|length) %}
-
-                            <div class="slot"
-                                 data-index="{{ i }}">
-
-                                <div class="slot-content">
-                                    {{ slot_labels[i] }}
-                                </div>
-
-                            </div>
-
-                            {% endfor %}
-
-                        </div>
-
-                        <input type="hidden"
-                               name="slots-construction"
-                               id="slots-input-construction">
-
-                    </div>
-
-
-                    <!-- Research -->
-                    {% elif day == 'research' %}
-
-                    <div class="p-4 rounded-lg bg-kvk-gray-900 border border-kvk-gray-700">
-
-                        <h3 class="font-bold text-xl mb-2 text-blue-500">
-                            {{ t("pf_day") }} {{ event.active_days.research_day if event.active_days.research_day else '5' }}: {{ t("pf_research") }}
-                        </h3>
-
-                        <p class="text-xs text-gray-400 mb-4 italic">
-                            {{ t("pf_day_help") }}
-                        </p>
-
-
-                        <div class="space-y-4 mb-4">
-
-                            <!-- Speedups -->
-                            <div>
-
-                                <label class="block text-sm font-medium text-gray-300 mb-2">
-                                    {{ t("pf_speedups") }}
-                                </label>
-
-                                <div class="flex gap-2 mb-2">
-
-                                    <button type="button"
-                                            data-unit="days"
-                                            data-section="research"
-                                            class="unit-btn flex-1 py-1 px-2 text-xs rounded border border-kvk-gray-700 bg-kvk-gray-700 text-gray-400 hover:bg-kvk-gray-600 transition">
-                                        {{ t("pf_days") }}
-                                    </button>
-
-                                    <button type="button"
-                                            data-unit="hours"
-                                            data-section="research"
-                                            class="unit-btn flex-1 py-1 px-2 text-xs rounded border border-kvk-gray-700 bg-kvk-gray-700 text-gray-400 hover:bg-kvk-gray-600 transition">
-                                        {{ t("pf_hours") }}
-                                    </button>
-
-                                    <button type="button"
-                                            data-unit="minutes"
-                                            data-section="research"
-                                            class="unit-btn flex-1 py-1 px-2 text-xs rounded border border-kvk-gold bg-kvk-gold text-kvk-gray-900 font-bold transition">
-                                        {{ t("pf_minutes") }}
-                                    </button>
-
-                                </div>
-
-
-                                <div id="input-group-research"
-                                     class="grid grid-cols-3 gap-2">
-
-                                    <div class="hidden"
-                                         id="days-container-research">
-
-                                        <label class="block text-[10px] uppercase text-gray-500 mb-1">
-                                            {{ t("pf_days") }}
-                                        </label>
-
-                                        <input type="number"
-                                               id="days-research"
-                                               min="0"
-                                               placeholder="0"
-                                               class="dynamic-input w-full bg-kvk-gray-700 border-kvk-gray-700 rounded-md text-gray-200 text-sm">
-
-                                    </div>
-
-
-                                    <div class="hidden"
-                                         id="hours-container-research">
-
-                                        <label class="block text-[10px] uppercase text-gray-500 mb-1">
-                                            {{ t("pf_hours") }}
-                                        </label>
-
-                                        <input type="number"
-                                               id="hours-research"
-                                               min="0"
-                                               max="23"
-                                               placeholder="0"
-                                               class="dynamic-input w-full bg-kvk-gray-700 border-kvk-gray-700 rounded-md text-gray-200 text-sm">
-
-                                    </div>
-
-
-                                    <div id="minutes-container-research">
-
-                                        <label class="block text-[10px] uppercase text-gray-500 mb-1">
-                                            {{ t("pf_minutes") }}
-                                        </label>
-
-                                        <input type="number"
-                                               id="mins-research"
-                                               min="0"
-                                               placeholder="0"
-                                               class="dynamic-input w-full bg-kvk-gray-700 border-kvk-gray-700 rounded-md text-gray-200 text-sm">
-
-                                    </div>
-
-                                </div>
-
-                                <input type="hidden"
-                                       name="speedups-research"
-                                       id="speedups-research"
-                                       value="0">
-
-                            </div>
-
-
-                            <!-- TrueGold Dust -->
-                            <div>
-
-                                <label for="truegold_dust"
-                                       class="block text-sm font-medium text-gray-300">
-                                    {{ t("pf_truegold_dust") }}
-                                </label>
-
-                                <input type="number"
-                                       name="truegold_dust"
-                                       id="truegold_dust"
-                                       min="0"
-                                       class="mt-1 block w-full bg-kvk-gray-700 border-kvk-gray-700 rounded-md text-gray-200">
-
-                            </div>
-
-                        </div>
-
-
-                        <div id="slot-grid-research"
-                             class="grid grid-cols-7 gap-1 mb-4">
-
-                            {% for i in range(slot_labels|length) %}
-
-                            <div class="slot"
-                                 data-index="{{ i }}">
-
-                                <div class="slot-content">
-                                    {{ slot_labels[i] }}
-                                </div>
-
-                            </div>
-
-                            {% endfor %}
-
-                        </div>
-
-                        <input type="hidden"
-                               name="slots-research"
-                               id="slots-input-research">
-
-                    </div>
-
-
-                    <!-- Training -->
-                    {% elif day == 'training' %}
-
-                    <div class="p-4 rounded-lg bg-kvk-gray-900 border border-kvk-gray-700">
-
-                        <h3 class="font-bold text-xl mb-2 text-red-500">
-                            {{ t("pf_day_training") }}
-                        </h3>
-
-                        <p class="text-xs text-gray-400 mb-4 italic">
-                            {{ t("pf_day_help") }}
-                        </p>
-
-
-                        <div class="mb-4">
-
-                            <label class="block text-sm font-medium text-gray-300 mb-2">
-                                {{ t("pf_speedups") }}
-                            </label>
-
-
-                            <div class="flex gap-2 mb-2">
-
-                                <button type="button"
-                                        data-unit="days"
-                                        data-section="training"
-                                        class="unit-btn flex-1 py-1 px-2 text-xs rounded border border-kvk-gray-700 bg-kvk-gray-700 text-gray-400 hover:bg-kvk-gray-600 transition">
-                                    {{ t("pf_days") }}
-                                </button>
-
-                                <button type="button"
-                                        data-unit="hours"
-                                        data-section="training"
-                                        class="unit-btn flex-1 py-1 px-2 text-xs rounded border border-kvk-gray-700 bg-kvk-gray-700 text-gray-400 hover:bg-kvk-gray-600 transition">
-                                    {{ t("pf_hours") }}
-                                </button>
-
-                                <button type="button"
-                                        data-unit="minutes"
-                                        data-section="training"
-                                        class="unit-btn flex-1 py-1 px-2 text-xs rounded border border-kvk-gold bg-kvk-gold text-kvk-gray-900 font-bold transition">
-                                    {{ t("pf_minutes") }}
-                                </button>
-
-                            </div>
-
-
-                            <div id="input-group-training"
-                                 class="grid grid-cols-3 gap-2">
-
-                                <div class="hidden"
-                                     id="days-container-training">
-
-                                    <label class="block text-[10px] uppercase text-gray-500 mb-1">
-                                        {{ t("pf_days") }}
-                                    </label>
-
-                                    <input type="number"
-                                           id="days-training"
-                                           min="0"
-                                           placeholder="0"
-                                           class="dynamic-input w-full bg-kvk-gray-700 border-kvk-gray-700 rounded-md text-gray-200 text-sm">
-
-                                </div>
-
-
-                                <div class="hidden"
-                                     id="hours-container-training">
-
-                                    <label class="block text-[10px] uppercase text-gray-500 mb-1">
-                                        {{ t("pf_hours") }}
-                                    </label>
-
-                                    <input type="number"
-                                           id="hours-training"
-                                           min="0"
-                                           max="23"
-                                           placeholder="0"
-                                           class="dynamic-input w-full bg-kvk-gray-700 border-kvk-gray-700 rounded-md text-gray-200 text-sm">
-
-                                </div>
-
-
-                                <div id="minutes-container-training">
-
-                                    <label class="block text-[10px] uppercase text-gray-500 mb-1">
-                                        {{ t("pf_minutes") }}
-                                    </label>
-
-                                    <input type="number"
-                                           id="mins-training"
-                                           min="0"
-                                           placeholder="0"
-                                           class="dynamic-input w-full bg-kvk-gray-700 border-kvk-gray-700 rounded-md text-gray-200 text-sm">
-
-                                </div>
-
-                            </div>
-
-
-                            <input type="hidden"
-                                   name="speedups-training"
-                                   id="speedups-training"
-                                   value="0">
-
-                        </div>
-
-
-                        <div id="slot-grid-training"
-                             class="grid grid-cols-7 gap-1 mb-4">
-
-                            {% for i in range(slot_labels|length) %}
-
-                            <div class="slot"
-                                 data-index="{{ i }}">
-
-                                <div class="slot-content">
-                                    {{ slot_labels[i] }}
-                                </div>
-
-                            </div>
-
-                            {% endfor %}
-
-                        </div>
-
-
-                        <input type="hidden"
-                               name="slots-training"
-                               id="slots-input-training">
-
-                    </div>
-
-
-                    <!-- Combo: day 5, construction + research (optional) -->
-                    {% elif day == 'combo' %}
-
-                    <div class="p-4 rounded-lg bg-kvk-gray-900 border border-kvk-gray-700">
-
-                        <h3 class="font-bold text-xl mb-2 text-purple-400">
-                            {{ t("pf_day") }} 5: {{ t("pf_construction") }} + {{ t("pf_research") }}
-                            <span class="text-sm font-normal text-gray-400">({{ t("pf_optional") }})</span>
-                        </h3>
-
-                        <p class="text-xs text-gray-400 mb-4 italic">
-                            {{ t("pf_combo_help") }}
-                        </p>
-
-                        <div id="slot-grid-combo"
-                             class="grid grid-cols-7 gap-1 mb-4">
-
-                            {% for i in range(slot_labels|length) %}
-
-                            <div class="slot"
-                                 data-index="{{ i }}">
-
-                                <div class="slot-content">
-                                    {{ slot_labels[i] }}
-                                </div>
-
-                            </div>
-
-                            {% endfor %}
-
-                        </div>
-
-                        <input type="hidden"
-                               name="slots-combo"
-                               id="slots-input-combo">
-
-                    </div>
-
-                    {% endif %}
-
+            <div class="slots">
+                {% for start in block %}
+                {% set index = first_index + loop.index0 %}
+                <label class="slot"><input type="checkbox" name="slots_{{ day.key }}" value="{{ index }}"
+                       {% if index in chosen_slots %}checked{% endif %}>{{ time_range(start, start + 30) }}</label>
                 {% endfor %}
-
             </div>
+        </div>
+        {% endfor %}
+    </section>
+    {% endfor %}
 
+    <!-- Step: check and send -->
+    <section class="step card" data-step="review">
+        <h2 class="card-title" tabindex="-1">{{ t("review_heading") }}</h2>
+        <p class="hint js-only">{{ t("review_help") }}</p>
+        <p class="notice notice-error step-error" role="alert" hidden></p>
+        {{ tz_switch() }}
+        <div id="review" class="review js-only"></div>
+    </section>
 
-            <!-- Submit -->
-            <button type="submit"
-                    class="mt-6 w-full bg-kvk-gold text-kvk-gray-900 font-bold py-3 px-4 rounded-md hover:bg-amber-500 transition duration-300">
-                {{ t("pf_submit") }}
-            </button>
-
-        </form>
-
-
-        <!-- Footer -->
-        <footer class="mt-12 pb-8 text-center border-t border-kvk-gray-700 pt-8">
-
-            <a href="https://github.com/FlaxxNL/kvkprep"
-               target="_blank"
-               class="text-gray-500 hover:text-kvk-gold transition inline-block">
-
-                <svg class="w-6 h-6 fill-current"
-                     viewBox="0 0 24 24"
-                     xmlns="http://www.w3.org/2000/svg">
-
-                    <path d="M12 .297c-6.63 0-11.5 5.373-11.5 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.02-1.04-.032-2.043-3.197.69-3.872-1.542-3.872-1.542-.523-1.328-1.277-1.682-1.277-1.682-1.044-.714.079-.7.079-.7 1.154.08 1.761 1.186 1.761 1.186 1.026 1.756 2.99 1.248 3.718.954.103-.744.515-1.248.958-1.535-2.552-.29-5.232-1.276-5.232-5.676 0-1.253.448-2.277 1.182-3.078-.117-.29-.513-1.458.113-3.037 0 0 .96-.307 3.148 1.174 0 0 .96-.307 3.148 1.174 2.186-1.481 3.145-1.174 3.145-1.174.628 1.579.232 2.747.115 3.037.736.801 1.18 1.825 1.18 3.078 0 4.41-2.685 5.383-5.242 5.666.413.354.78 1.053.78 2.122 0 1.532-.014 2.768-.014 3.143 0 .323.217.698.826.577C20.565 22.092 24 17.592 24 12.297c0-6.627-4.87-12-11.5-12z"/>
-
-                </svg>
-
-            </a>
-
-        </footer>
-
+    <div class="actions">
+        <button type="button" id="btn-back" class="btn btn-ghost js-only" hidden>{{ t("btn_back") }}</button>
+        <button type="button" id="btn-next" class="btn btn-primary js-only">{{ t("btn_next") }}</button>
+        <button type="submit" id="btn-send" class="btn btn-primary" data-sending="{{ t('btn_sending') }}">{{ t("btn_save") if edit else t("pf_submit") }}</button>
     </div>
-
-
-    <script>
-
-        const I18N = {
-            err_player_id: {{ t("pf_err_player_id")|tojson }},
-            err_player_name: {{ t("pf_err_player_name")|tojson }},
-            err_no_day: {{ t("pf_err_no_day")|tojson }},
-            err_no_slots: {{ t("pf_err_no_slots")|tojson }},
-            construction: {{ t("pf_construction")|tojson }},
-            training: {{ t("pf_training")|tojson }},
-            research: {{ t("pf_research")|tojson }},
-            err_combo_no_resources: {{ t("pf_err_combo_no_resources")|tojson }},
-            fetching: {{ t("pf_fetching")|tojson }},
-            found: {{ t("pf_found")|tojson }},
-            not_found: {{ t("pf_not_found")|tojson }},
-            lookup_unavailable: {{ t("pf_lookup_unavailable")|tojson }}
-        };
-        // Closing time: show it in the visitor's own time zone and count down.
-        (function () {
-            const banner = document.getElementById('closing-banner');
-            if (!banner) return;
-            const closes = new Date(banner.dataset.closesAt + ':00Z');
-            if (isNaN(closes.getTime())) return;
-            const localEl = document.getElementById('closing-local');
-            const countdownEl = document.getElementById('closing-countdown');
-            const yourTime = {{ t("reg_your_time")|tojson }};
-            const leftWord = {{ t("reg_time_left")|tojson }};
-            localEl.textContent = '(' + yourTime + ': ' +
-                closes.toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + ')';
-            // Count down on the server's clock, so a wrong phone clock does not matter.
-            const serverNow = Number(banner.dataset.serverNow);
-            const offset = serverNow > 0 ? serverNow - Date.now() : 0;
-            let timer = null;
-            function tick() {
-                const seconds = Math.floor((closes.getTime() - (Date.now() + offset)) / 1000);
-                if (seconds <= 0) {
-                    countdownEl.textContent = '0m ' + leftWord;
-                    if (timer) clearInterval(timer);
-                    // Reload once to show the "closed" page (never in a loop).
-                    const key = 'closing-reload-' + banner.dataset.closesAt;
-                    try {
-                        if (!sessionStorage.getItem(key)) {
-                            sessionStorage.setItem(key, '1');
-                            window.location.reload();
-                        }
-                    } catch (e) { /* no sessionStorage: stay on the page */ }
-                    return;
-                }
-                const d = Math.floor(seconds / 86400);
-                const h = Math.floor((seconds % 86400) / 3600);
-                const m = Math.floor((seconds % 3600) / 60);
-                const sec = seconds % 60;
-                const parts = [];
-                if (d > 0) parts.push(d + 'd');
-                if (d > 0 || h > 0) parts.push(h + 'h');
-                parts.push(m + 'm');
-                if (d === 0) parts.push(sec + 's');
-                countdownEl.textContent = parts.join(' ') + ' ' + leftWord;
-            }
-            timer = setInterval(tick, 1000);
-            tick();
-        })();
-
-        const PLAYER_LOOKUP_ENABLED = {{ 'true' if player_lookup_enabled() else 'false' }};
-
-        document.addEventListener('DOMContentLoaded', function () {
-
-            function initializeGrid(gridId) {
-
-                const grid = document.getElementById(gridId);
-
-                if (!grid) return;
-
-                const slotsInput = document.getElementById(
-                    gridId.replace('slot-grid', 'slots-input')
-                );
-
-                let isMouseDown = false;
-
-
-                grid.addEventListener('mousedown', function (e) {
-
-                    if (
-                        e.target.classList.contains('slot') ||
-                        e.target.parentElement.classList.contains('slot')
-                    ) {
-
-                        e.preventDefault();
-
-                        isMouseDown = true;
-
-                        toggleSlot(e.target);
-
-                    }
-
-                });
-
-
-                grid.addEventListener('mouseover', function (e) {
-
-                    if (
-                        isMouseDown &&
-                        (
-                            e.target.classList.contains('slot') ||
-                            e.target.parentElement.classList.contains('slot')
-                        )
-                    ) {
-
-                        toggleSlot(e.target);
-
-                    }
-
-                });
-
-
-                document.addEventListener('mouseup', function () {
-
-                    isMouseDown = false;
-
-                });
-
-
-                function toggleSlot(element) {
-
-                    if (!element.classList.contains('slot')) {
-
-                        element = element.parentElement;
-
-                    }
-
-                    element.classList.toggle('selected');
-
-                    updateSlotsInput();
-
-                }
-
-
-                function updateSlotsInput() {
-
-                    const selectedSlots = [];
-
-                    grid.querySelectorAll('.slot.selected').forEach(slot => {
-
-                        selectedSlots.push(
-                            parseInt(slot.dataset.index)
-                        );
-
-                    });
-
-                    slotsInput.value = JSON.stringify(selectedSlots);
-
-                }
-
-
-                updateSlotsInput();
-
-            }
-
-
-            initializeGrid('slot-grid-construction');
-            initializeGrid('slot-grid-training');
-            initializeGrid('slot-grid-research');
-            initializeGrid('slot-grid-combo');
-
-
-            // Speedup Unit Selection
-            const sections = [
-                'construction',
-                'training',
-                'research'
-            ];
-
-
-            sections.forEach(section => {
-
-                const group = document.getElementById(
-                    `input-group-${section}`
-                );
-
-                if (!group) return;
-
-
-                const unitBtns = document.querySelectorAll(
-                    `.unit-btn[data-section="${section}"]`
-                );
-
-                const daysContainer = document.getElementById(
-                    `days-container-${section}`
-                );
-
-                const hoursContainer = document.getElementById(
-                    `hours-container-${section}`
-                );
-
-                const minutesContainer = document.getElementById(
-                    `minutes-container-${section}`
-                );
-
-
-                const daysInput = document.getElementById(
-                    `days-${section}`
-                );
-
-                const hoursInput = document.getElementById(
-                    `hours-${section}`
-                );
-
-                const minsInput = document.getElementById(
-                    `mins-${section}`
-                );
-
-                const hiddenInput = document.getElementById(
-                    `speedups-${section}`
-                );
-
-
-                unitBtns.forEach(btn => {
-
-                    btn.addEventListener('click', () => {
-
-                        const unit = btn.dataset.unit;
-
-
-                        unitBtns.forEach(b => {
-
-                            b.classList.remove(
-                                'bg-kvk-gold',
-                                'text-kvk-gray-900',
-                                'font-bold',
-                                'border-kvk-gold'
-                            );
-
-                            b.classList.add(
-                                'bg-kvk-gray-700',
-                                'text-gray-400',
-                                'border-kvk-gray-700'
-                            );
-
-                        });
-
-
-                        btn.classList.add(
-                            'bg-kvk-gold',
-                            'text-kvk-gray-900',
-                            'font-bold',
-                            'border-kvk-gold'
-                        );
-
-                        btn.classList.remove(
-                            'bg-kvk-gray-700',
-                            'text-gray-400',
-                            'border-kvk-gray-700'
-                        );
-
-
-                        if (unit === 'days') {
-
-                            daysContainer.classList.remove('hidden');
-                            hoursContainer.classList.remove('hidden');
-                            minutesContainer.classList.remove('hidden');
-
-                        }
-
-                        else if (unit === 'hours') {
-
-                            daysContainer.classList.add('hidden');
-                            hoursContainer.classList.remove('hidden');
-                            minutesContainer.classList.remove('hidden');
-
-                            daysInput.value = '';
-
-                        }
-
-                        else {
-
-                            daysContainer.classList.add('hidden');
-                            hoursContainer.classList.add('hidden');
-                            minutesContainer.classList.remove('hidden');
-
-                            daysInput.value = '';
-                            hoursInput.value = '';
-
-                        }
-
-
-                        calculateTotal();
-
-                    });
-
-                });
-
-
-                function calculateTotal() {
-
-                    const d = parseInt(
-                        daysInput.value || 0
-                    );
-
-                    const h = parseInt(
-                        hoursInput.value || 0
-                    );
-
-                    const m = parseInt(
-                        minsInput.value || 0
-                    );
-
-
-                    const total =
-                        (d * 1440) +
-                        (h * 60) +
-                        m;
-
-
-                    hiddenInput.value = total;
-
-                }
-
-
-                [
-                    daysInput,
-                    hoursInput,
-                    minsInput
-                ].forEach(input => {
-
-                    input.addEventListener('input', () => {
-
-                        if (
-                            input === hoursInput &&
-                            !daysContainer.classList.contains('hidden')
-                        ) {
-
-                            if (parseInt(input.value) > 23) {
-                                input.value = 23;
-                            }
-
-                        }
-
-
-                        if (
-                            input === minsInput &&
-                            (
-                                !hoursContainer.classList.contains('hidden') ||
-                                !daysContainer.classList.contains('hidden')
-                            )
-                        ) {
-
-                            if (parseInt(input.value) > 59) {
-                                input.value = 59;
-                            }
-
-                        }
-
-
-                        calculateTotal();
-
-                    });
-
-                });
-
-            });
-
-
-            // Player lookup (MightPulse via /api/proxy/player)
-            (function () {
-                if (!PLAYER_LOOKUP_ENABLED) return;
-                const idInput = document.getElementById('player_id');
-                const nameInput = document.getElementById('player_name');
-                const allianceInput = document.getElementById('alliance_name');
-                const statusSpan = document.getElementById('fetch-status');
-                const avatarImg = document.getElementById('player-avatar');
-                const avatarPlaceholder = document.getElementById('avatar-placeholder');
-                const avatarUrlInput = document.getElementById('avatar_url_input');
-                let lastFid = '';
-
-                function resetAvatar() {
-                    avatarUrlInput.value = '';
-                    avatarImg.classList.add('hidden');
-                    avatarImg.removeAttribute('src');
-                    avatarPlaceholder.classList.remove('hidden');
-                }
-
-                function setStatus(text, cls) {
-                    statusSpan.textContent = text;
-                    statusSpan.className = 'ml-2 text-xs font-normal ' + cls;
-                }
-
-                async function lookup() {
-                    const fid = idInput.value.trim();
-                    if (!/^\d+$/.test(fid)) { setStatus('', ''); resetAvatar(); lastFid = ''; return; }
-                    if (fid === lastFid) return;
-                    lastFid = fid;
-                    setStatus(I18N.fetching, 'text-blue-400');
-                    try {
-                        const csrf = document.querySelector('input[name="csrf_token"]').value;
-                        const resp = await fetch('/api/proxy/player', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf },
-                            body: JSON.stringify({ fid })
-                        });
-                        if (idInput.value.trim() !== fid) return;  // ID changed meanwhile
-                        if (resp.ok) {
-                            const data = await resp.json();
-                            if (data.nickname) nameInput.value = data.nickname;
-                            if (data.alliance && !allianceInput.value.trim()) allianceInput.value = data.alliance;
-                            if (data.avatar_url) {
-                                avatarUrlInput.value = data.avatar_url;
-                                avatarImg.src = data.avatar_url;
-                                avatarImg.classList.remove('hidden');
-                                avatarPlaceholder.classList.add('hidden');
-                            } else {
-                                resetAvatar();
-                            }
-                            setStatus(I18N.found, 'text-green-400');
-                        } else {
-                            resetAvatar();
-                            setStatus(resp.status === 404 ? I18N.not_found : I18N.lookup_unavailable, 'text-amber-400');
-                            if (resp.status !== 404) lastFid = '';  // allow retry
-                        }
-                    } catch (err) {
-                        lastFid = '';
-                        resetAvatar();
-                        setStatus(I18N.lookup_unavailable, 'text-amber-400');
-                    }
-                }
-
-                idInput.addEventListener('change', lookup);
-                idInput.addEventListener('blur', lookup);
-            })();
-
-
-            // Form Validation
-            const form = document.querySelector('form');
-
-            form.addEventListener('submit', function(e) {
-
-                const player_id =
-                    document.getElementById('player_id').value.trim();
-
-                const player_name =
-                    document.getElementById('player_name').value.trim();
-
-
-                if (!/^\d+$/.test(player_id)) {
-
-                    e.preventDefault();
-
-                    alert(I18N.err_player_id);
-
-                    return;
-
-                }
-
-
-                if (!player_name) {
-
-                    e.preventDefault();
-
-                    alert(I18N.err_player_name);
-
-                    return;
-
-                }
-
-
-                const days = [
-
-                    {
-                        id: 'construction',
-                        name: I18N.construction,
-                        speedups: 'speedups-construction',
-                        gold: 'truegold',
-                        gold2: 'tempered_truegold',
-                        slots: 'slots-input-construction',
-                        // Day 5 combo slots also count as a choice for these resources
-                        extraSlots: 'slots-input-combo'
-                    },
-
-                    {
-                        id: 'training',
-                        name: I18N.training,
-                        speedups: 'speedups-training',
-                        slots: 'slots-input-training'
-                    },
-
-                    {
-                        id: 'research',
-                        name: I18N.research,
-                        speedups: 'speedups-research',
-                        gold: 'truegold_dust',
-                        slots: 'slots-input-research',
-                        extraSlots: 'slots-input-combo'
-                    }
-
-                ];
-
-
-                let daysAttempted = 0;
-                let daysInvalid = [];
-
-
-                days.forEach(day => {
-
-                    const speedupsInput =
-                        document.getElementById(day.speedups);
-
-                    if (!speedupsInput) return;
-
-
-                    const speedups =
-                        parseInt(speedupsInput.value || 0);
-
-                    const gold =
-                        day.gold
-                            ? parseInt(
-                                document.getElementById(day.gold).value || 0
-                            )
-                            : 0;
-
-                    const gold2 =
-                        day.gold2
-                            ? parseInt(
-                                document.getElementById(day.gold2).value || 0
-                            )
-                            : 0;
-
-
-                    const slotsVal =
-                        document.getElementById(day.slots).value || "[]";
-
-                    let slots =
-                        JSON.parse(slotsVal);
-
-                    const extraSlotsInput =
-                        day.extraSlots
-                            ? document.getElementById(day.extraSlots)
-                            : null;
-
-                    if (extraSlotsInput) {
-
-                        slots = slots.concat(
-                            JSON.parse(extraSlotsInput.value || "[]")
-                        );
-
-                    }
-
-
-                    if (
-                        speedups > 0 ||
-                        gold > 0 ||
-                        gold2 > 0
-                    ) {
-
-                        daysAttempted++;
-
-                        if (slots.length === 0) {
-
-                            daysInvalid.push(day.name);
-
-                        }
-
-                    }
-
-                });
-
-
-                if (daysAttempted === 0) {
-
-                    e.preventDefault();
-
-                    alert(
-                        I18N.err_no_day
-                    );
-
-                    return;
-
-                }
-
-
-                // Combo slots picked without any construction or research resources
-                const comboInput = document.getElementById('slots-input-combo');
-
-                if (comboInput) {
-
-                    const comboSlots = JSON.parse(comboInput.value || "[]");
-
-                    const comboResources = [
-                        'speedups-construction', 'truegold', 'tempered_truegold',
-                        'speedups-research', 'truegold_dust'
-                    ].some(id => {
-                        const el = document.getElementById(id);
-                        return el && parseInt(el.value || 0) > 0;
-                    });
-
-                    if (comboSlots.length > 0 && !comboResources) {
-
-                        e.preventDefault();
-
-                        alert(I18N.err_combo_no_resources);
-
-                        return;
-
-                    }
-
-                }
-
-
-                if (daysInvalid.length > 0) {
-
-                    e.preventDefault();
-
-                    alert(
-                        I18N.err_no_slots + daysInvalid.join(", ")
-                    );
-
-                    return;
-
-                }
-
-            });
-
-        });
-
-    </script>
-
-</body>
-</html>
+</form>
+
+{% if not edit %}
+<p class="center small"><a href="{{ url_for('my_registration') }}">{{ t("pf_already_link") }}</a></p>
+{% endif %}
+{% endblock %}

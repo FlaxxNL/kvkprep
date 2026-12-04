@@ -31,7 +31,7 @@ from werkzeug.utils import secure_filename
 
 from config import Config
 
-from . import database, logic, player_lookup, ratelimit
+from . import database, i18n_v2, logic, pins, player_lookup, ratelimit
 from .logic import (
     format_minutes,
     get_ordered_active_days,
@@ -40,6 +40,7 @@ from .logic import (
 
 # Ensure .js files are served with the correct MIME type
 mimetypes.add_type("application/javascript", ".js")
+mimetypes.add_type("font/woff2", ".woff2")
 
 
 def validate_safe_url(url: str | None) -> str | None:
@@ -790,8 +791,27 @@ def create_app():
         },
     }
 
+    # Texts added with the step-by-step form (English and Dutch; the other
+    # languages fall back to English for these until they are translated).
+    for _language, _texts in i18n_v2.EXTRA_TRANSLATIONS.items():
+        TRANSLATIONS.setdefault(_language, {}).update(_texts)
+
+    RTL_LANGUAGES = {"ar"}
+
+    # Added to the links of the stylesheet and script: changes whenever one of
+    # them changes, so phones never keep using an old copy.
+    _asset_hash = hashlib.sha256()
+    for _asset in ("app.css", "app.js"):
+        try:
+            with open(os.path.join(app.static_folder, _asset), "rb") as _handle:
+                _asset_hash.update(_handle.read())
+        except OSError:
+            pass
+    ASSET_VERSION = _asset_hash.hexdigest()[:10]
+
     def get_locale():
-        return session.get("language", "en")
+        language = session.get("language", "en")
+        return language if language in SUPPORTED_LANGUAGES else "en"
 
     def translate(key):
         language = get_locale()
@@ -816,6 +836,11 @@ def create_app():
         return {
             "supported_languages": SUPPORTED_LANGUAGES,
             "current_language": get_locale(),
+            "text_direction": "rtl" if get_locale() in RTL_LANGUAGES else "ltr",
+            "asset_version": ASSET_VERSION,
+            "js_strings": {
+                name: translate(key) for name, key in i18n_v2.JS_STRINGS.items()
+            },
             "t": translate,
         }
 
@@ -874,20 +899,344 @@ def create_app():
         return response
 
     # ------------------------------------------------------------------
-    # Public pages. Fixed links: / (sign up), /schedule, /admin
+    # Public pages. Fixed links: / (sign up), /my, /schedule, /admin
     # ------------------------------------------------------------------
+
+    # What a player enters per day. kind "time" = speedups, entered as days /
+    # hours / minutes in the inputs <name>_d, <name>_h, <name>_m and stored in
+    # minutes; kind "count" = a plain number in the input <name>.
+    # "key" is the name under which the amount is stored in raw_data.
+    DAY_FIELDS = {
+        "construction": [
+            {"name": "construction", "key": "speedups", "kind": "time", "label": "pf_speedups"},
+            {"name": "truegold", "key": "truegold", "kind": "count", "label": "pf_truegold"},
+            {"name": "tempered_truegold", "key": "tempered_truegold", "kind": "count", "label": "pf_tempered_truegold"},
+        ],
+        "research": [
+            {"name": "research", "key": "speedups", "kind": "time", "label": "pf_speedups"},
+            {"name": "truegold_dust", "key": "truegold_dust", "kind": "count", "label": "pf_truegold_dust"},
+        ],
+        "training": [
+            {"name": "training", "key": "speedups", "kind": "time", "label": "pf_speedups"},
+        ],
+        "combo": [
+            {"name": "combo_c", "key": "speedups_construction", "kind": "time", "label": "pf_speedups_construction"},
+            {"name": "combo_truegold", "key": "truegold", "kind": "count", "label": "pf_truegold"},
+            {"name": "combo_tempered_truegold", "key": "tempered_truegold", "kind": "count", "label": "pf_tempered_truegold"},
+            {"name": "combo_r", "key": "speedups_research", "kind": "time", "label": "pf_speedups_research"},
+            {"name": "combo_truegold_dust", "key": "truegold_dust", "kind": "count", "label": "pf_truegold_dust"},
+        ],
+    }
+    MAX_AMOUNT = 100_000_000
+    MAX_NAME_LENGTH = 60
+    MAX_ALLIANCE_LENGTH = 20
+
+    PIN_MAX_FAILURES = Config.PIN_MAX_FAILURES
+    PIN_IP_MAX_FAILURES = Config.PIN_MAX_FAILURES_PER_VISITOR
+    PIN_WINDOW = 15 * 60
+    # A second, slower brake per player: without it, trying 5 PINs every 15
+    # minutes would get through all 4-digit PINs in about ten days.
+    PIN_DAY_MAX_FAILURES = Config.PIN_MAX_FAILURES_PER_DAY
+    PIN_DAY_WINDOW = 24 * 60 * 60
+
+    def day_number(day, active_days_config):
+        if day == "research":
+            return research_day_number(day, active_days_config)
+        return {"construction": 1, "training": 4, "combo": logic.COMBO_DAY}.get(day, 0)
+
+    def day_title(day, active_days_config=None):
+        """'Day 1: Construction' in the visitor's language."""
+        if day == "construction":
+            return translate("pf_day_construction")
+        if day == "training":
+            return translate("pf_day_training")
+        if day == "research":
+            number = day_number(day, active_days_config or {})
+            return f'{translate("pf_day")} {number}: {translate("pf_research")}'
+        if day == "combo":
+            return (
+                f'{translate("pf_day")} {logic.COMBO_DAY}: '
+                f'{translate("pf_construction")} + {translate("pf_research")}'
+            )
+        return str(day)
+
+    def day_score(day, raw):
+        if day == "construction":
+            return raw["speedups"] * 30 + raw["truegold"] * 2000 + raw["tempered_truegold"] * 30000
+        if day == "training":
+            return raw["speedups"] * 90
+        if day == "research":
+            return raw["speedups"] * 30 + raw["truegold_dust"] * 1000
+        return logic.combo_score(raw)
+
+    def slot_start_minutes(slot_count):
+        """Start of every slot in minutes after 00:00 UTC (49 slots start at 23:45)."""
+        offset = 0 if slot_count == 48 else -15
+        return [index * 30 + offset for index in range(slot_count)]
+
+    def slot_ranges(indexes, slot_count):
+        """Merge neighbouring slots: [2, 3, 4, 9] -> [(60, 150), (270, 300)] in minutes."""
+        starts = slot_start_minutes(slot_count)
+        ranges = []
+        for index in sorted(set(indexes)):
+            if not 0 <= index < slot_count:
+                continue
+            start = starts[index]
+            if ranges and ranges[-1][1] == start:
+                ranges[-1] = (ranges[-1][0], start + 30)
+            else:
+                ranges.append((start, start + 30))
+        return ranges
+
+    def hhmm(minutes):
+        minutes = int(minutes)
+        return f"{(minutes // 60) % 24:02d}:{minutes % 60:02d}"
+
+    app.jinja_env.filters["hhmm"] = hhmm
+    app.jinja_env.filters["duration"] = format_minutes
+    app.jinja_env.globals["day_title"] = day_title
+
+    def parse_amount(text):
+        """'' -> 0, a whole number -> int, anything else -> None."""
+        text = "".join(str(text or "").split())
+        if not text:
+            return 0
+        if not (text.isascii() and text.isdigit()) or len(text) > 12:
+            return None
+        return int(text)
+
+    def parse_slots(values, slot_count):
+        """Slot numbers from the form (or from stored JSON) as a sorted list."""
+        if isinstance(values, str):
+            try:
+                values = json.loads(values)
+            except (json.JSONDecodeError, TypeError):
+                values = []
+        if not isinstance(values, list):
+            values = []
+        slots = set()
+        for value in values:
+            try:
+                index = int(value)
+            except (ValueError, TypeError):
+                continue
+            if 0 <= index < slot_count:
+                slots.add(index)
+        return sorted(slots)
+
+    def blank_form():
+        return {"fields": {}, "days": [], "slots": {}}
+
+    # ---- PIN and "this device is remembered" --------------------------
+
+    def get_pin_row(db, event_uid, player_id):
+        db.row_factory = sqlite3.Row
+        return db.execute(
+            "SELECT salt, pin_hash FROM player_pins WHERE event_uid = ? AND player_id = ?",
+            (event_uid, str(player_id)),
+        ).fetchone()
+
+    def pin_stamp(pin_row):
+        # Changes when the PIN is replaced or reset, which signs out all devices
+        return str(pin_row["pin_hash"])[:12]
+
+    def remember_player(event_uid, player_id, pin_row):
+        session["my"] = {"e": event_uid, "fid": str(player_id), "v": pin_stamp(pin_row)}
+        session.permanent = True
+
+    def remembered_player(db, event_uid):
+        """The Player ID this device has unlocked for the active event, or None."""
+        my = session.get("my")
+        if not isinstance(my, dict) or my.get("e") != event_uid:
+            return None
+        player_id = str(my.get("fid") or "")
+        pin_row = get_pin_row(db, event_uid, player_id)
+        if pin_row is None or not hmac.compare_digest(
+            str(my.get("v") or ""), pin_stamp(pin_row)
+        ):
+            return None
+        return player_id
+
+    def check_pin(db, event_uid, player_id, pin, pin_row):
+        """'ok', 'wrong', 'locked' (too many wrong attempts in the last 15
+        minutes) or 'locked_day' (too many wrong attempts today)."""
+        ip = client_ip()
+        brakes = (
+            (f"pin:{event_uid}:{player_id}", PIN_MAX_FAILURES, PIN_WINDOW, "locked"),
+            (f"pin-ip:{ip}", PIN_IP_MAX_FAILURES, PIN_WINDOW, "locked"),
+            (f"pinday:{event_uid}:{player_id}", PIN_DAY_MAX_FAILURES, PIN_DAY_WINDOW, "locked_day"),
+        )
+        for key, limit, window, result in brakes:
+            if ratelimit.remaining(db, key, limit, window) <= 0:
+                return result
+        if pins.verify_pin(pin, pin_row["salt"], pin_row["pin_hash"], app.config["SECRET_KEY"]):
+            return "ok"
+        for key, limit, window, _result in brakes:
+            ratelimit.hit(db, key, limit, window)
+        app.audit_logger.warning(f"PIN: wrong PIN for player {player_id} from {ip}")
+        return "wrong"
+
+    def pin_error_message(reason):
+        return translate(f"pin_err_{reason}")
+
+    def player_submissions(db, event_uid, player_id):
+        db.row_factory = sqlite3.Row
+        return db.execute(
+            "SELECT * FROM submissions WHERE event_uid = ? AND player_id = ?",
+            (event_uid, str(player_id)),
+        ).fetchall()
+
+    def registration_view(db, event, player_id):
+        """A player's registration for the active days, ready for the templates."""
+        event_uid = event["uid"]
+        config = json.loads(event["active_days"])
+        slot_count = event["slot_count"] or 49
+        starts = slot_start_minutes(slot_count)
+        rows = {row["day_type"]: row for row in player_submissions(db, event_uid, player_id)}
+        assigned = {
+            row["day_type"]: row
+            for row in db.execute(
+                "SELECT day_type, slot_index, is_locked FROM assignments WHERE event_uid = ? AND player_id = ?",
+                (event_uid, str(player_id)),
+            ).fetchall()
+        }
+        days = []
+        first = None
+        for day in get_ordered_active_days(config):
+            row = rows.get(day)
+            if row is None:
+                continue
+            first = first or row
+            try:
+                raw = json.loads(row["raw_data"])
+            except (json.JSONDecodeError, TypeError):
+                raw = {}
+            if not isinstance(raw, dict):
+                raw = {}
+            amounts = []
+            for field in DAY_FIELDS[day]:
+                try:
+                    value = max(int(raw.get(field["key"]) or 0), 0)
+                except (ValueError, TypeError):
+                    value = 0
+                if value:
+                    amounts.append({"label": field["label"], "kind": field["kind"], "value": value})
+            slots = parse_slots(row["feasible_slots"], slot_count)
+            assignment = None
+            a = assigned.get(day)
+            if a is not None and 0 <= a["slot_index"] < slot_count:
+                assignment = {
+                    "start": starts[a["slot_index"]],
+                    "end": starts[a["slot_index"]] + 30,
+                    "confirmed": bool(a["is_locked"]),
+                }
+            days.append(
+                {
+                    "day": day,
+                    "amounts": amounts,
+                    "slot_total": len(slots),
+                    "ranges": slot_ranges(slots, slot_count),
+                    "assignment": assignment,
+                }
+            )
+        if first is None:
+            # Signed up, but only for days that are switched off right now
+            first = next(iter(rows.values()), None)
+        if first is None:
+            return None
+        return {
+            "player_id": str(player_id),
+            "player_name": first["player_name"],
+            "alliance_name": first["alliance_name"],
+            "avatar_url": validate_safe_url(first["avatar_url"]),
+            "days": days,
+        }
+
+    def form_from_registration(db, event, player_id):
+        """Fill the sign-up form with what the player registered before."""
+        config = json.loads(event["active_days"])
+        slot_count = event["slot_count"] or 49
+        rows = {row["day_type"]: row for row in player_submissions(db, event["uid"], player_id)}
+        form = blank_form()
+        first = None
+        for day in get_ordered_active_days(config):
+            row = rows.get(day)
+            if row is None:
+                continue
+            first = first or row
+            form["days"].append(day)
+            form["slots"][day] = parse_slots(row["feasible_slots"], slot_count)
+            try:
+                raw = json.loads(row["raw_data"])
+            except (json.JSONDecodeError, TypeError):
+                raw = {}
+            if not isinstance(raw, dict):
+                raw = {}
+            for field in DAY_FIELDS[day]:
+                try:
+                    value = max(int(raw.get(field["key"]) or 0), 0)
+                except (ValueError, TypeError):
+                    value = 0
+                if not value:
+                    continue
+                if field["kind"] == "time":
+                    form["fields"][field["name"] + "_d"] = str(value // 1440) if value >= 1440 else ""
+                    form["fields"][field["name"] + "_h"] = str((value % 1440) // 60) if (value % 1440) >= 60 else ""
+                    form["fields"][field["name"] + "_m"] = str(value % 60) if value % 60 else ""
+                else:
+                    form["fields"][field["name"]] = str(value)
+        if first is None:
+            # Only days that are switched off: start from the player's details
+            first = next(iter(rows.values()), None)
+        if first is None:
+            return None
+        form["fields"].update(
+            {
+                "player_id": str(player_id),
+                "player_name": first["player_name"] or "",
+                "alliance_name": first["alliance_name"] or "",
+                "avatar_url": validate_safe_url(first["avatar_url"]) or "",
+            }
+        )
+        return form
+
+    def render_signup(event, form, errors=None, edit=False, status=200, remembered=None):
+        config = json.loads(event["active_days"])
+        slot_count = event["slot_count"] or 49
+        days = [
+            {"key": day, "title": day_title(day, config), "fields": DAY_FIELDS[day]}
+            for day in get_ordered_active_days(config)
+        ]
+        errors = errors or []
+        return (
+            render_template(
+                "player_form.html",
+                event=event_view(event),
+                days=days,
+                slot_starts=slot_start_minutes(slot_count),
+                form=form,
+                errors=errors,
+                error_step=errors[0]["step"] if errors else "",
+                edit=edit,
+                remembered=remembered,
+                server_now_ms=int(time.time() * 1000),
+            ),
+            status,
+        )
 
     @app.route("/")
     def index():
-        event = event_view(get_active_event(database.get_db()))
-        if not event["is_open"]:
-            return render_template("closed.html", event=event)
-        return render_template(
-            "player_form.html",
-            event=event,
-            active_days=get_ordered_active_days(event["active_days"]),
-            server_now_ms=int(time.time() * 1000),
-        )
+        db = database.get_db()
+        event = get_active_event(db)
+        remembered = None
+        player_id = remembered_player(db, event["uid"])
+        if player_id:
+            remembered = registration_view(db, event, player_id)
+        if not registration_open(event):
+            return render_template(
+                "closed.html", event=event_view(event), remembered=remembered
+            )
+        return render_signup(event, blank_form(), remembered=remembered)
 
     @app.route("/lola")
     def lola():
@@ -908,14 +1257,12 @@ def create_app():
         event_uid = event["uid"]
         event_dict = event_view(event)
         active_days = get_ordered_active_days(event_dict["active_days"])
+        slot_count = event["slot_count"] or 49
 
-        # Fetch all assignments
         assignments_raw = db.execute(
             "SELECT * FROM assignments WHERE event_uid = ?",
             (event_uid,),
         ).fetchall()
-
-        # Fetch submissions to get player/alliance names
         submissions_raw = db.execute(
             "SELECT * FROM submissions WHERE event_uid = ?", (event_uid,)
         ).fetchall()
@@ -923,7 +1270,6 @@ def create_app():
             (sub["day_type"], sub["player_id"]): sub for sub in submissions_raw
         }
 
-        # Group rich assignments by day_type
         all_assignments = {day: {} for day in active_days}
         for a in assignments_raw:
             day_type = a["day_type"]
@@ -935,252 +1281,335 @@ def create_app():
                         "player_id": player_id,
                         "player_name": submission["player_name"],
                         "alliance_name": submission["alliance_name"],
-                        "avatar_url": submission["avatar_url"],
+                        "avatar_url": validate_safe_url(submission["avatar_url"]),
                         "is_locked": bool(a["is_locked"]),
                     }
 
         return render_template(
-            "locked_appointments.html",
+            "schedule.html",
             event=event_dict,
-            active_days=active_days,
+            days=[
+                {"key": day, "title": day_title(day, event_dict["active_days"])}
+                for day in active_days
+            ],
+            slot_starts=slot_start_minutes(slot_count),
             assignments=all_assignments,
+            my_player_id=remembered_player(db, event_uid),
         )
 
     @app.route("/submit", methods=["POST"])
-    @app.route("/event/<legacy_uid>/submit", methods=["POST"])
-    def submit(legacy_uid=None):
+    def submit():
         db = database.get_db()
         event = get_active_event(db)
         event_uid = event["uid"]
-        if legacy_uid is not None and legacy_uid != event_uid:
-            # Form of an event that is no longer the active one
-            return redirect(url_for("index"))
         if not registration_open(event):
-            return render_template("closed.html", event=event_view(event)), 403
+            return render_template("closed.html", event=event_view(event), remembered=None), 403
 
-        player_id = request.form.get("player_id", "").strip()
-        player_name = request.form.get("player_name", "").strip()
-        alliance_name = request.form.get("alliance_name", "").strip()
+        config = json.loads(event["active_days"])
+        active_days = get_ordered_active_days(config)
+        slot_count = event["slot_count"] or 49
+        errors = []
 
-        # Server-side validation
-        if not player_id.isdigit():
-            return "Invalid Player ID: Must be numeric", 400
+        def problem(step, message):
+            errors.append({"step": step, "message": message})
 
+        # ---- Read the form (kept as typed, so it can be shown again) ----
+        form = blank_form()
+        fields = form["fields"]
+        for name in ("player_id", "player_name", "alliance_name"):
+            fields[name] = " ".join(request.form.get(name, "").split())
+        fields["player_id"] = fields["player_id"].replace(" ", "")
+        fields["avatar_url"] = validate_safe_url(request.form.get("avatar_url")) or ""
+        player_id = fields["player_id"]
+        player_name = fields["player_name"][:MAX_NAME_LENGTH]
+        alliance_name = fields["alliance_name"][:MAX_ALLIANCE_LENGTH]
+        pin = request.form.get("pin", "").strip()
+
+        chosen = [day for day in active_days if day in request.form.getlist("days")]
+        form["days"] = chosen
+        entries = {}
+        for day in active_days:
+            slots = parse_slots(request.form.getlist(f"slots_{day}"), slot_count)
+            form["slots"][day] = slots
+            raw = {}
+            valid = True
+            for field in DAY_FIELDS[day]:
+                if field["kind"] == "time":
+                    parts = []
+                    for suffix in ("_d", "_h", "_m"):
+                        text = request.form.get(field["name"] + suffix, "").strip()
+                        fields[field["name"] + suffix] = text
+                        parts.append(parse_amount(text))
+                    if None in parts:
+                        valid = False
+                        continue
+                    amount = parts[0] * 1440 + parts[1] * 60 + parts[2]
+                else:
+                    text = request.form.get(field["name"], "").strip()
+                    fields[field["name"]] = text
+                    amount = parse_amount(text)
+                    if amount is None:
+                        valid = False
+                        continue
+                if amount > MAX_AMOUNT:
+                    valid = False
+                    continue
+                raw[field["key"]] = amount
+            entries[day] = {"raw": raw, "valid": valid, "slots": slots}
+
+        # ---- Check it ----
+        id_ok = player_id.isascii() and player_id.isdigit() and len(player_id) <= 20
+        if not id_ok:
+            problem("who", translate("pf_err_player_id"))
         if not player_name:
-            return "Invalid Player Name: Cannot be empty", 400
+            problem("who", translate("pf_err_player_name"))
 
-        app.audit_logger.info(
-            f"SUBMISSION: Player {player_name} ({player_id}) submitted resources for event {event_uid}"
-        )
+        remembered = remembered_player(db, event_uid)
+        edit = bool(id_ok and remembered == player_id)
+        pin_row = get_pin_row(db, event_uid, player_id) if id_ok else None
+        new_pin = None
+        if id_ok and not edit:
+            if pin_row is not None:
+                result = check_pin(db, event_uid, player_id, pin, pin_row)
+                if result in ("locked", "locked_day"):
+                    problem("who", translate(f"pin_err_{result}"))
+                elif result != "ok":
+                    problem("who", translate("pin_err_wrong"))
+            else:
+                reason = pins.weak_pin_reason(pin, player_id)
+                if reason:
+                    problem("who", pin_error_message(reason))
+                else:
+                    new_pin = pin
 
-        # Handle backpack screenshot upload
-        backpack_url = None
+        if not chosen:
+            problem("days", translate("pf_err_choose_day"))
+        for day in chosen:
+            entry = entries[day]
+            title = day_title(day, config)
+            if not entry["valid"]:
+                problem(day, f'{title}: {translate("pf_err_number")}')
+            elif day_score(day, entry["raw"]) <= 0:
+                problem(day, f'{title}: {translate("pf_err_no_resources")}')
+            if not entry["slots"]:
+                problem(day, f'{title}: {translate("pf_err_pick_slot")}')
+
+        # Optional backpack screenshot
+        upload = None
         if Config.ENABLE_SCREENSHOT_UPLOAD and "backpack_screenshot" in request.files:
             file = request.files["backpack_screenshot"]
             if file and file.filename:
-                # Validate file extension
-                allowed_extensions = {"png", "jpg", "jpeg", "gif"}
                 extension = file.filename.rsplit(".", 1)[-1].lower()
-                if extension not in allowed_extensions:
-                    return "Invalid file type. Only images are allowed.", 400
-
-                # Validate image header / magic bytes
                 header = file.read(16)
                 file.seek(0)
-                is_png = header.startswith(b"\x89PNG\r\n\x1a\n")
-                is_jpeg = header.startswith(b"\xff\xd8\xff")
-                is_gif = header.startswith((b"GIF87a", b"GIF89a"))
-                if not (is_png or is_jpeg or is_gif):
-                    return (
-                        "Invalid image content. Only PNG, JPEG, and GIF images are allowed.",
-                        400,
-                    )
-
-                # Create upload directory if it doesn't exist
-                upload_dir = os.path.join(app.static_folder, "uploads")
-                os.makedirs(upload_dir, exist_ok=True)
-
-                # Generate unique filename: event_uid + player_id + timestamp + original filename
-                filename = secure_filename(
-                    f"{event_uid}_{player_id}_{int(time.time())}_{file.filename}"
+                is_image = header.startswith(
+                    (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a")
                 )
-                file.save(os.path.join(upload_dir, filename))
-                backpack_url = validate_safe_url(
-                    url_for("static", filename=f"uploads/{filename}")
-                )
+                if extension not in {"png", "jpg", "jpeg", "gif"} or not is_image:
+                    problem("who", translate("pf_err_screenshot"))
+                else:
+                    upload = file
 
-        # First, delete all previous submissions and assignments for this player and event.
-        db.execute(
-            "DELETE FROM submissions WHERE event_uid = ? AND player_id = ?",
-            (event_uid, player_id),
+        if errors:
+            return render_signup(event, form, errors=errors, edit=edit, status=400)
+
+        # ---- Save it ----
+        existing = {row["day_type"]: row for row in player_submissions(db, event_uid, player_id)}
+        backpack_url = next(
+            (row["backpack_url"] for row in existing.values() if row["backpack_url"]), None
         )
-        db.execute(
-            "DELETE FROM assignments WHERE event_uid = ? AND player_id = ?",
-            (event_uid, player_id),
-        )
-
-        # Then, insert the new submissions from the form.
-        avatar_url = validate_safe_url(request.form.get("avatar_url"))
-
-        # --- Process Construction Submission ---
-        construction_speedups = int(request.form.get("speedups-construction") or 0)
-        truegold = int(request.form.get("truegold") or 0)
-        tempered_truegold = int(request.form.get("tempered_truegold") or 0)
-        feasible_slots = request.form.get("slots-construction", "[]")
-        if (
-            construction_speedups > 0 or truegold > 0 or tempered_truegold > 0
-        ) and feasible_slots != "[]":
-            day_type = "construction"
-            score = (
-                (construction_speedups * 30)
-                + (truegold * 2000)
-                + (tempered_truegold * 30000)
+        if upload is not None:
+            upload_dir = os.path.join(app.static_folder, "uploads")
+            os.makedirs(upload_dir, exist_ok=True)
+            filename = secure_filename(
+                f"{event_uid}_{player_id}_{int(time.time())}_{upload.filename}"
             )
-            raw_data = {
-                "speedups": construction_speedups,
-                "truegold": truegold,
-                "tempered_truegold": tempered_truegold,
-            }
-            submission_id = f"{event_uid}_{player_id}_{day_type}"
-            db.execute(
-                "INSERT INTO submissions (id, event_uid, day_type, player_name, player_id, avatar_url, backpack_url, alliance_name, resources, raw_data, feasible_slots) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                (
-                    submission_id,
-                    event_uid,
-                    day_type,
-                    player_name,
-                    player_id,
-                    avatar_url,
-                    backpack_url,
-                    alliance_name,
-                    score,
-                    json.dumps(raw_data),
-                    feasible_slots,
-                ),
+            upload.save(os.path.join(upload_dir, filename))
+            backpack_url = validate_safe_url(
+                url_for("static", filename=f"uploads/{filename}")
             )
+        avatar_url = fields["avatar_url"] or None
 
-        # --- Process Training Submission ---
-        training_speedups = int(request.form.get("speedups-training") or 0)
-        feasible_slots = request.form.get("slots-training", "[]")
-        if training_speedups > 0 and feasible_slots != "[]":
-            day_type = "training"
-            score = training_speedups * 90
-            raw_data = {"speedups": training_speedups}
-            submission_id = f"{event_uid}_{player_id}_{day_type}"
-            db.execute(
-                "INSERT INTO submissions (id, event_uid, day_type, player_name, player_id, avatar_url, backpack_url, alliance_name, resources, raw_data, feasible_slots) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                (
-                    submission_id,
-                    event_uid,
-                    day_type,
-                    player_name,
-                    player_id,
-                    avatar_url,
-                    backpack_url,
-                    alliance_name,
-                    score,
-                    json.dumps(raw_data),
-                    feasible_slots,
-                ),
-            )
-
-        # --- Process Research Submission ---
-        research_speedups = int(request.form.get("speedups-research") or 0)
-        truegold_dust = int(request.form.get("truegold_dust") or 0)
-        feasible_slots = request.form.get("slots-research", "[]")
-        if (research_speedups > 0 or truegold_dust > 0) and feasible_slots != "[]":
-            day_type = "research"
-            score = (research_speedups * 30) + (truegold_dust * 1000)
-            raw_data = {"speedups": research_speedups, "truegold_dust": truegold_dust}
-            submission_id = f"{event_uid}_{player_id}_{day_type}"
-            db.execute(
-                "INSERT INTO submissions (id, event_uid, day_type, player_name, player_id, avatar_url, backpack_url, alliance_name, resources, raw_data, feasible_slots) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                (
-                    submission_id,
-                    event_uid,
-                    day_type,
-                    player_name,
-                    player_id,
-                    avatar_url,
-                    backpack_url,
-                    alliance_name,
-                    score,
-                    json.dumps(raw_data),
-                    feasible_slots,
-                ),
-            )
-
-        # --- Process Combo Submission (day 5: construction + research) ---
-        # Reuses the construction and research resources entered above; the
-        # combo score is the sum of both. Optional: only when slots are picked.
-        feasible_slots = request.form.get("slots-combo", "[]")
-        combo_raw = {
-            "speedups_construction": construction_speedups,
-            "truegold": truegold,
-            "tempered_truegold": tempered_truegold,
-            "speedups_research": research_speedups,
-            "truegold_dust": truegold_dust,
-        }
-        if any(v > 0 for v in combo_raw.values()) and feasible_slots != "[]":
-            day_type = "combo"
-            score = logic.combo_score(combo_raw)
-            submission_id = f"{event_uid}_{player_id}_{day_type}"
-            db.execute(
-                "INSERT INTO submissions (id, event_uid, day_type, player_name, player_id, avatar_url, backpack_url, alliance_name, resources, raw_data, feasible_slots) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                (
-                    submission_id,
-                    event_uid,
-                    day_type,
-                    player_name,
-                    player_id,
-                    avatar_url,
-                    backpack_url,
-                    alliance_name,
-                    score,
-                    json.dumps(combo_raw),
-                    feasible_slots,
-                ),
-            )
-
-        registered = {
-            row[0]
+        assigned = {
+            row["day_type"]: row["slot_index"]
             for row in db.execute(
-                "SELECT day_type FROM submissions WHERE event_uid = ? AND player_id = ?",
+                "SELECT day_type, slot_index FROM assignments WHERE event_uid = ? AND player_id = ?",
                 (event_uid, player_id),
             ).fetchall()
         }
-        if not registered:
-            # Nothing usable was sent: keep whatever the player had registered before.
-            db.rollback()
-            return (
-                "Please enter resources and select at least one time slot for at least one day.",
-                400,
+        for day in active_days:
+            entry = entries[day]
+            # A slot the player was already given stays theirs while they can still make it
+            keep_slot = day in chosen and assigned.get(day) in entry["slots"]
+            if day in assigned and not keep_slot:
+                db.execute(
+                    "DELETE FROM assignments WHERE event_uid = ? AND player_id = ? AND day_type = ?",
+                    (event_uid, player_id, day),
+                )
+            if day not in chosen:
+                db.execute(
+                    "DELETE FROM submissions WHERE event_uid = ? AND player_id = ? AND day_type = ?",
+                    (event_uid, player_id, day),
+                )
+                continue
+            values = (
+                player_name,
+                avatar_url,
+                backpack_url,
+                alliance_name,
+                day_score(day, entry["raw"]),
+                json.dumps(entry["raw"]),
+                json.dumps(entry["slots"]),
             )
-
+            if day in existing:
+                db.execute(
+                    "UPDATE submissions SET player_name = ?, avatar_url = ?, backpack_url = ?, "
+                    "alliance_name = ?, resources = ?, raw_data = ?, feasible_slots = ?, status = ? "
+                    "WHERE id = ?",
+                    values
+                    + (existing[day]["status"] if keep_slot else "Pending", existing[day]["id"]),
+                )
+            else:
+                db.execute(
+                    "INSERT INTO submissions (id, event_uid, day_type, player_name, player_id, "
+                    "avatar_url, backpack_url, alliance_name, resources, raw_data, feasible_slots) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                    (f"{event_uid}_{player_id}_{day}", event_uid, day, player_name, player_id)
+                    + values[1:],
+                )
+        # Name and alliance are the same on every day, also on days that are switched off
+        db.execute(
+            "UPDATE submissions SET player_name = ?, alliance_name = ? WHERE event_uid = ? AND player_id = ?",
+            (player_name, alliance_name, event_uid, player_id),
+        )
+        if new_pin is not None:
+            salt, pin_hash = pins.hash_pin(new_pin, app.config["SECRET_KEY"])
+            db.execute(
+                "INSERT INTO player_pins (event_uid, player_id, salt, pin_hash) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(event_uid, player_id) DO UPDATE SET salt = excluded.salt, "
+                "pin_hash = excluded.pin_hash, updated_at = CURRENT_TIMESTAMP",
+                (event_uid, player_id, salt, pin_hash),
+            )
         db.commit()
 
-        ordered_days = get_ordered_active_days(json.loads(event["active_days"]))
-        session["last_submission"] = {
-            "name": player_name[:60],
-            "days": [day for day in ordered_days if day in registered],
-        }
-        return redirect(url_for("submitted"))
+        app.audit_logger.info(
+            f"SUBMISSION: Player {player_name} ({player_id}) "
+            f"{'changed' if existing else 'registered'} {', '.join(chosen)} in event {event_uid}"
+        )
+        remember_player(event_uid, player_id, get_pin_row(db, event_uid, player_id))
+        session["saved"] = "changed" if existing else "new"
+        session.pop("last_submission", None)
+        return redirect(url_for("my_registration"))
+
+    # ------------------------------------------------------------------
+    # "My registration": view and change it, protected by the player's PIN
+    # ------------------------------------------------------------------
+
+    @app.route("/my")
+    def my_registration():
+        db = database.get_db()
+        event = get_active_event(db)
+        saved = session.pop("saved", None)
+        registration = None
+        player_id = remembered_player(db, event["uid"])
+        if player_id:
+            registration = registration_view(db, event, player_id)
+        return render_template(
+            "my.html",
+            event=event_view(event),
+            registration=registration,
+            saved=saved if registration else None,
+            error=None,
+            login_player_id="",
+        )
+
+    @app.route("/my/login", methods=["POST"])
+    def my_login():
+        db = database.get_db()
+        event = get_active_event(db)
+        event_uid = event["uid"]
+        player_id = "".join(request.form.get("player_id", "").split())
+        pin = request.form.get("pin", "").strip()
+
+        error = None
+        status = 400
+        pin_row = None
+        if not (player_id.isascii() and player_id.isdigit() and len(player_id) <= 20):
+            error = translate("pf_err_player_id")
+        else:
+            pin_row = get_pin_row(db, event_uid, player_id)
+            if pin_row is not None:
+                result = check_pin(db, event_uid, player_id, pin, pin_row)
+                if result in ("locked", "locked_day"):
+                    error, status = translate(f"pin_err_{result}"), 429
+                elif result != "ok":
+                    error, status = translate("my_err_wrong_pin"), 401
+            elif not player_submissions(db, event_uid, player_id):
+                error, status = translate("my_err_not_found"), 404
+            else:
+                # Signed up before PINs existed, or the PIN was reset by an
+                # admin: the PIN entered now becomes this player's PIN.
+                reason = pins.weak_pin_reason(pin, player_id)
+                if reason:
+                    error = pin_error_message(reason)
+                else:
+                    salt, pin_hash = pins.hash_pin(pin, app.config["SECRET_KEY"])
+                    db.execute(
+                        "INSERT OR IGNORE INTO player_pins (event_uid, player_id, salt, pin_hash) VALUES (?, ?, ?, ?)",
+                        (event_uid, player_id, salt, pin_hash),
+                    )
+                    db.commit()
+                    pin_row = get_pin_row(db, event_uid, player_id)
+                    if not pins.verify_pin(
+                        pin, pin_row["salt"], pin_row["pin_hash"], app.config["SECRET_KEY"]
+                    ):
+                        # Someone else set a PIN at the very same moment
+                        error, status = translate("my_err_wrong_pin"), 401
+                    else:
+                        app.audit_logger.info(
+                            f"PIN: player {player_id} set a PIN for event {event_uid}"
+                        )
+                        session["saved"] = "pin"
+        if error:
+            return (
+                render_template(
+                    "my.html",
+                    event=event_view(event),
+                    registration=None,
+                    saved=None,
+                    error=error,
+                    login_player_id=player_id[:20],
+                ),
+                status,
+            )
+        remember_player(event_uid, player_id, pin_row)
+        return redirect(url_for("my_registration"))
+
+    @app.route("/my/logout", methods=["POST"])
+    def my_logout():
+        session.pop("my", None)
+        session.pop("saved", None)
+        return redirect(url_for("my_registration"))
+
+    @app.route("/my/edit")
+    def my_edit():
+        db = database.get_db()
+        event = get_active_event(db)
+        player_id = remembered_player(db, event["uid"])
+        if not player_id or not registration_open(event):
+            return redirect(url_for("my_registration"))
+        form = form_from_registration(db, event, player_id)
+        if form is None:
+            return redirect(url_for("index"))
+        return render_signup(event, form, edit=True)
 
     @app.route("/submitted")
     def submitted():
-        info = session.get("last_submission")
-        if not isinstance(info, dict):
-            return redirect(url_for("index"))
-        event = event_view(get_active_event(database.get_db()))
-        return render_template(
-            "submitted.html",
-            event=event,
-            player_name=info.get("name", ""),
-            days=info.get("days", []),
-        )
+        return redirect(url_for("my_registration"))
 
     # Old links (from before the single-kingdom rebuild) keep working.
     @app.route("/event/<legacy_uid>")
+    @app.route("/event/<legacy_uid>/submit", methods=["GET", "POST"])
     @app.route("/success/<legacy_uid>")
     @app.route("/submission-success")
     @app.route("/submission-success/<legacy_uid>")
@@ -1272,16 +1701,67 @@ def create_app():
                 return redirect(url_for("admin_dashboard"))
             closes_at = parsed.strftime("%Y-%m-%dT%H:%M")
 
+        # Which days players can sign up for. Sign-ups of a day that is switched
+        # off are kept and come back when the day is switched on again.
+        row = db.execute(
+            "SELECT active_days FROM events WHERE uid = ?", (event_uid,)
+        ).fetchone()
+        try:
+            active_days = json.loads(row["active_days"])
+        except (json.JSONDecodeError, TypeError):
+            active_days = {}
+        if not isinstance(active_days, dict):
+            active_days = dict(database.DEFAULT_ACTIVE_DAYS)
+        if request.form.get("days_present") == "1":
+            chosen_days = request.form.getlist("active_day")
+            if not any(day in chosen_days for day in DAY_FIELDS):
+                flash("Keep at least one day switched on.", "error")
+                return redirect(url_for("admin_dashboard"))
+            for day in DAY_FIELDS:
+                active_days[day] = day in chosen_days
+            active_days.setdefault("research_day", 2)
+
         db.execute(
-            "UPDATE events SET name = ?, server_id = ?, is_open = ?, closes_at = ? WHERE uid = ?",
-            (name, server_id, is_open, closes_at, event_uid),
+            "UPDATE events SET name = ?, server_id = ?, is_open = ?, closes_at = ?, active_days = ? WHERE uid = ?",
+            (name, server_id, is_open, closes_at, json.dumps(active_days), event_uid),
         )
         db.commit()
         app.audit_logger.info(
             f"ADMIN: Settings saved for event {event_uid}: name={name!r}, "
-            f"registration={'open' if is_open else 'closed'}, closes_at={closes_at}"
+            f"registration={'open' if is_open else 'closed'}, closes_at={closes_at}, "
+            f"days={','.join(get_ordered_active_days(active_days))}"
         )
         flash("Settings saved.", "success")
+        return redirect(url_for("admin_dashboard"))
+
+    @app.route("/admin/reset_pin", methods=["POST"])
+    @admin_required
+    def admin_reset_pin(event_uid):
+        db = database.get_db()
+        player_id = "".join(request.form.get("player_id", "").split())
+        if not (player_id.isascii() and player_id.isdigit()):
+            flash("Enter the Player ID (digits only) of the player whose PIN you want to reset.", "error")
+            return redirect(url_for("admin_dashboard"))
+        cursor = db.execute(
+            "DELETE FROM player_pins WHERE event_uid = ? AND player_id = ?",
+            (event_uid, player_id),
+        )
+        # Forget the wrong attempts too, so the player is not left blocked
+        for prefix in ("pin", "pinday"):
+            db.execute(
+                "DELETE FROM rate_counters WHERE key LIKE ?",
+                (f"{prefix}:{event_uid}:{player_id}:%",),
+            )
+        db.commit()
+        if cursor.rowcount:
+            app.audit_logger.info(f"ADMIN: PIN reset for player {player_id} in event {event_uid}")
+            flash(
+                f"PIN of player {player_id} was reset. The player can now open "
+                '"My registration" with the Player ID and a new PIN of their choice.',
+                "success",
+            )
+        else:
+            flash(f"Player {player_id} has no PIN in this event, so there was nothing to reset.", "error")
         return redirect(url_for("admin_dashboard"))
 
     @app.route("/admin/new_event", methods=["POST"])
@@ -1353,6 +1833,7 @@ def create_app():
         ]
         db.execute("DELETE FROM assignments WHERE event_uid = ?", (uid,))
         db.execute("DELETE FROM submissions WHERE event_uid = ?", (uid,))
+        db.execute("DELETE FROM player_pins WHERE event_uid = ?", (uid,))
         db.execute("DELETE FROM events WHERE uid = ?", (uid,))
         db.commit()
 
@@ -2075,18 +2556,27 @@ def create_app():
         # Then, delete the submission
         db.execute("DELETE FROM submissions WHERE id = ?", (submission_id,))
 
+        # Nothing left of this player in the event: the PIN goes too
+        if not db.execute(
+            "SELECT 1 FROM submissions WHERE event_uid = ? AND player_id = ? LIMIT 1",
+            (event_uid, player_id),
+        ).fetchone():
+            db.execute(
+                "DELETE FROM player_pins WHERE event_uid = ? AND player_id = ?",
+                (event_uid, player_id),
+            )
+
         db.commit()
 
         return redirect(url_for("admin_dashboard"))
 
     @app.route("/api/proxy/player", methods=["POST"])
     def proxy_player():
-        """Look up a player's name/avatar/alliance server-side (keeps the API key private)."""
-        if not player_lookup.lookup_enabled():
-            return jsonify({"error": "Lookup not configured"}), 503
+        """Look up a player's name/avatar/alliance server-side (keeps the API key
+        private) and tell whether this Player ID is already signed up."""
         data = request.get_json(silent=True)
         fid = str(data.get("fid") or "").strip() if isinstance(data, dict) else ""
-        if not player_lookup.valid_fid(fid):
+        if not (player_lookup.valid_fid(fid) and fid.isascii()):
             return jsonify({"error": "Invalid fid"}), 400
 
         db = database.get_db()
@@ -2096,18 +2586,31 @@ def create_app():
         ):
             return jsonify({"error": "Too many lookups, try again in a minute"}), 429
 
+        event_uid = get_active_event(db)["uid"]
+        registered = bool(
+            db.execute(
+                "SELECT 1 FROM submissions WHERE event_uid = ? AND player_id = ? LIMIT 1",
+                (event_uid, fid),
+            ).fetchone()
+        )
+        if not player_lookup.lookup_enabled():
+            return jsonify({"registered": registered, "lookup": False})
+
         info = player_lookup.get_cached(db, fid)
         if info is None:
             if not mightpulse_budget(db, 1):
                 app.audit_logger.warning("LOOKUP: own MightPulse brake reached, lookup skipped")
-                return jsonify({"error": "Lookup busy, try again in a minute"}), 429
+                return (
+                    jsonify({"error": "Lookup busy, try again in a minute", "registered": registered}),
+                    429,
+                )
             status, info = player_lookup.fetch_one(fid)
             if status == player_lookup.NOT_FOUND:
-                return jsonify({"error": "Player not found"}), 404
+                return jsonify({"error": "Player not found", "registered": registered}), 404
             if status != player_lookup.OK:
-                return jsonify({"error": "Lookup unavailable"}), 503
+                return jsonify({"error": "Lookup unavailable", "registered": registered}), 503
             player_lookup.store_cached(db, fid, info)
-        return jsonify(info)
+        return jsonify(dict(info, registered=registered))
 
     @app.route("/admin/refresh_players", methods=["POST"])
     @admin_required

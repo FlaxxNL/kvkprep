@@ -1,0 +1,61 @@
+{# Shared pieces of the player pages #}
+
+{% macro time_range(start, end) -%}
+<span class="t" data-start="{{ start }}" data-end="{{ end }}">{{ start|hhmm }}–{{ end|hhmm }}</span>
+{%- endmacro %}
+
+{% macro tz_switch() %}
+<div class="tz js-only">
+    <div class="segmented" role="group" aria-label="{{ t('tz_label') }}">
+        <button type="button" data-tz="utc" aria-pressed="true">UTC</button>
+        <button type="button" data-tz="local" aria-pressed="false"><span class="tz-local-label">{{ t("tz_my_time") }}</span></button>
+    </div>
+    <p class="tz-note hint" hidden>{{ t("tz_note") }}</p>
+</div>
+{% endmacro %}
+
+{% macro closing_banner(event, server_now_ms) %}
+{% if event.closes_at %}
+<div id="closing-banner" class="closing" data-closes-at="{{ event.closes_at }}" data-server-now="{{ server_now_ms }}">
+    <div><span class="closing-label">{{ t("reg_closes") }}:</span> <span class="nowrap">{{ event.closes_at|replace('T', ' ') }} UTC</span>
+        <span id="closing-local" class="muted nowrap"></span></div>
+    <div id="closing-countdown" class="closing-countdown"></div>
+</div>
+{% endif %}
+{% endmacro %}
+
+{% macro registration_card(registration, config) %}
+<section class="card">
+    <div class="who">
+        <span class="avatar">{% if registration.avatar_url %}<img src="{{ registration.avatar_url }}" alt="" referrerpolicy="no-referrer">{% else %}<span aria-hidden="true">{{ (registration.player_name or '?')[:1]|upper }}</span>{% endif %}</span>
+        <div class="who-text">
+            <div class="who-name">{% if registration.alliance_name %}<span class="tag">[{{ registration.alliance_name }}]</span> {% endif %}{{ registration.player_name }}</div>
+            <div class="muted small">{{ t("pf_player_id_short") }} {{ registration.player_id }}</div>
+        </div>
+    </div>
+</section>
+
+{% for item in registration.days %}
+<section class="card">
+    <h2 class="card-title">{{ day_title(item.day, config) }}</h2>
+
+    {% if item.assignment %}
+    <div class="assigned {% if item.assignment.confirmed %}assigned-confirmed{% endif %}">
+        <div class="assigned-label">{{ t("my_your_slot") }}</div>
+        <div class="assigned-time">{{ time_range(item.assignment.start, item.assignment.end) }}</div>
+        <div class="assigned-state">{{ t("sched_confirmed") if item.assignment.confirmed else t("sched_tentative") }}</div>
+    </div>
+    {% else %}
+    <p class="hint">{{ t("my_no_slot_yet") }}</p>
+    {% endif %}
+
+    <dl class="facts">
+        {% for amount in item.amounts %}
+        <div><dt>{{ t(amount.label) }}</dt><dd>{% if amount.kind == 'time' %}{{ amount.value|duration }}{% else %}{{ "{:,}".format(amount.value) }}{% endif %}</dd></div>
+        {% endfor %}
+        <div><dt>{{ t("my_available") }} ({{ item.slot_total }})</dt>
+            <dd class="ranges">{% for start, end in item.ranges %}{{ time_range(start, end) }}{% endfor %}</dd></div>
+    </dl>
+</section>
+{% endfor %}
+{% endmacro %}

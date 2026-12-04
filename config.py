@@ -31,6 +31,15 @@ class Config:
     LOOKUP_MAX_PER_VISITOR_MINUTE = int(
         os.environ.get("LOOKUP_MAX_PER_VISITOR_MINUTE", "10")
     )
+    # Wrong PIN attempts allowed per 15 minutes: per player, and per visitor
+    # (address) across all players. After that the PIN is refused until the
+    # 15 minutes are over. On top of that a player's PIN is refused for the
+    # rest of the day (UTC) after PIN_MAX_FAILURES_PER_DAY wrong attempts.
+    PIN_MAX_FAILURES = int(os.environ.get("PIN_MAX_FAILURES", "5"))
+    PIN_MAX_FAILURES_PER_VISITOR = int(
+        os.environ.get("PIN_MAX_FAILURES_PER_VISITOR", "20")
+    )
+    PIN_MAX_FAILURES_PER_DAY = int(os.environ.get("PIN_MAX_FAILURES_PER_DAY", "30"))
     MAX_CONTENT_LENGTH = 5 * 1024 * 1024  # 5MB upload limit
 
     # Session cookie security defaults

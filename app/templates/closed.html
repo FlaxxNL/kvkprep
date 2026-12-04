@@ -1,47 +1,25 @@
-<!DOCTYPE html>
-<html lang="{{ current_language }}" class="dark">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{{ t('closed_title') }} – {{ event.name }}</title>
+{% extends 'base.html' %}
+{% set nav = 'signup' %}
+{% set lang_next = url_for('index') %}
 
-    {% include 'analytics.html' %}
+{% block title %}{{ t("closed_title") }} · {{ event.name }}{% endblock %}
 
-    <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
-    <script src="{{ url_for('static', filename='tailwind.js') }}"></script>
-    <script>
-        tailwind.config = {
-            darkMode: 'class',
-            theme: {
-                extend: {
-                    colors: {
-                        'kvk-gold': '#FBBF24',
-                        'kvk-gray': { 700: '#374151', 800: '#1F2937', 900: '#111827' },
-                    }
-                }
-            }
-        }
-    </script>
-</head>
-<body class="bg-kvk-gray-900 text-gray-200 antialiased">
-    <div class="min-h-screen flex items-center justify-center p-4">
-        <div class="w-full max-w-md bg-kvk-gray-800 border border-kvk-gray-700 rounded-xl shadow-lg p-6 text-center">
-            <div class="mx-auto mb-4 w-16 h-16 rounded-full bg-kvk-gray-900 border border-kvk-gray-700 flex items-center justify-center">
-                <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8 text-kvk-gold" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
-                </svg>
-            </div>
-            <h1 class="text-2xl md:text-3xl font-bold text-kvk-gold">{{ t('closed_title') }}</h1>
-            <p class="text-lg text-gray-300 mt-2">
-                {{ event.name }}
-                {% if event.server_id %}<span class="text-sm text-gray-400">· {{ t('pf_kingdom') }} #{{ event.server_id }}</span>{% endif %}
-            </p>
-            <p class="text-gray-400 mt-4">{{ t('closed_text') }}</p>
-            <a href="{{ url_for('schedule') }}"
-               class="mt-6 inline-block w-full bg-kvk-gold text-kvk-gray-900 font-bold py-3 px-4 rounded-md hover:bg-amber-500 transition duration-300">
-                {{ t('view_schedule') }}
-            </a>
-        </div>
-    </div>
-</body>
-</html>
+{% block content %}
+<section class="card center closed">
+    <svg viewBox="0 0 48 48" width="56" height="56" aria-hidden="true" class="closed-icon"><rect x="10" y="21" width="28" height="20" rx="4" fill="currentColor" opacity=".18"/><rect x="10" y="21" width="28" height="20" rx="4" fill="none" stroke="currentColor" stroke-width="3"/><path d="M16 21v-5a8 8 0 0 1 16 0v5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
+    <h1 class="h1">{{ t("closed_title") }}</h1>
+    <p class="lead">{{ t("closed_text") }}</p>
+    {% if event.closes_at and event.switched_on %}
+    <p class="muted small">{{ t("reg_closes") }}: {{ event.closes_at|replace('T', ' ') }} UTC</p>
+    {% endif %}
+</section>
+
+{% if remembered %}
+<div class="notice notice-info">{{ t("pf_already_registered") }} <strong>{{ remembered.player_name }}</strong>.</div>
+{% endif %}
+
+<div class="stack">
+    <a class="btn btn-primary" href="{{ url_for('schedule') }}">{{ t("view_schedule") }}</a>
+    <a class="btn btn-ghost" href="{{ url_for('my_registration') }}">{{ t("nav_my") }}</a>
+</div>
+{% endblock %}
