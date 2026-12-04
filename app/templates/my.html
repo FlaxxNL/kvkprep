@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% from '_parts.html' import tz_switch, registration_card with context %}
+{% from '_parts.html' import tz_switch, registration_card, utc_time with context %}
 {% set nav = 'my' %}
 {% set lang_next = url_for('my_registration') %}
 
@@ -15,7 +15,7 @@
     <div class="success" role="status">
         <svg class="success-icon" viewBox="0 0 48 48" width="56" height="56" aria-hidden="true"><circle cx="24" cy="24" r="22" fill="currentColor" opacity=".18"/><path d="M14 25l7 7 13-15" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>
         <h1 class="success-title">{{ t("saved_changed_title") if saved == 'changed' else t("submitted_title") }}</h1>
-        <p>{{ t("submitted_thanks") }}, <strong>{{ registration.player_name }}</strong>. {{ t("saved_text") }}</p>
+        <p>{{ t_html("saved_thanks", name=registration.player_name) }}</p>
     </div>
     {% else %}
     <h1 class="h1">{{ t("nav_my") }}</h1>
@@ -30,7 +30,7 @@
     <div class="stack">
         {% if event.is_open %}
         <a class="btn btn-primary" href="{{ url_for('my_edit') }}">{{ t("submitted_change_btn") }}</a>
-        <p class="hint center">{{ t("my_change_until") }}{% if event.closes_at %} ({{ event.closes_at|replace('T', ' ') }} UTC){% endif %}</p>
+        <p class="hint center">{{ t("my_change_until") }}{% if event.closes_at %} ({{ utc_time(event.closes_at) }}){% endif %}</p>
         {% else %}
         <div class="notice notice-info">{{ t("my_closed") }}</div>
         {% endif %}
@@ -52,13 +52,13 @@
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <div class="field">
             <label for="login_player_id">{{ t("pf_player_id") }}</label>
-            <input class="input" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="20" data-digits
+            <input class="input" type="text" inputmode="numeric" maxlength="20" data-digits
                    id="login_player_id" name="player_id" value="{{ login_player_id }}" placeholder="{{ t('pf_player_id_ph') }}" required>
         </div>
         <div class="field">
             <label for="login_pin">{{ t("pin_label_login") }}</label>
             <div class="with-button">
-                <input class="input" type="password" inputmode="numeric" pattern="[0-9]*" minlength="4" maxlength="8" data-digits
+                <input class="input" type="password" inputmode="numeric" minlength="4" maxlength="8" data-digits
                        id="login_pin" name="pin" autocomplete="off" placeholder="••••" required>
                 <button type="button" class="btn btn-ghost js-only" data-toggle-pin aria-controls="login_pin"
                         data-show="{{ t('pin_show') }}" data-hide="{{ t('pin_hide') }}">{{ t("pin_show") }}</button>

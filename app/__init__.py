@@ -9,6 +9,7 @@ import mimetypes
 import os
 import sqlite3
 import time
+import unicodedata
 from datetime import datetime, timedelta, timezone
 from logging.handlers import RotatingFileHandler
 from flask_babel import Babel
@@ -26,12 +27,13 @@ from flask import (
     url_for,
 )
 from flask_wtf.csrf import CSRFProtect
+from markupsafe import Markup, escape
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.utils import secure_filename
 
 from config import Config
 
-from . import database, i18n_v2, logic, pins, player_lookup, ratelimit
+from . import database, logic, pins, player_lookup, ratelimit, translations
 from .logic import (
     format_minutes,
     get_ordered_active_days,
@@ -41,6 +43,17 @@ from .logic import (
 # Ensure .js files are served with the correct MIME type
 mimetypes.add_type("application/javascript", ".js")
 mimetypes.add_type("font/woff2", ".woff2")
+
+
+def western_digits(text):
+    """Digits typed on an Arabic, Persian or full-width (Chinese, Japanese,
+    Korean) keyboard as plain 0-9: '١٢٣' and '１２３' both become '123'."""
+    text = str(text or "")
+    if text.isascii():
+        return text
+    return "".join(
+        str(unicodedata.decimal(char)) if char.isdecimal() else char for char in text
+    )
 
 
 def validate_safe_url(url: str | None) -> str | None:
@@ -192,611 +205,10 @@ def create_app():
             return False
         return ratelimit.hit(db, "mp-day", Config.MIGHTPULSE_MAX_PER_DAY, 86400, cost)
 
-    SUPPORTED_LANGUAGES = {
-        "en": "English",
-        "tr": "Türkçe",
-        "ru": "Русский",
-        "uk": "Українська",
-        "es": "Español",
-        "fr": "Français",
-        "de": "Deutsch",
-        "pl": "Polski",
-        "it": "Italiano",
-        "pt": "Português",
-        "nl": "Nederlands",
-    }
-
-    TRANSLATIONS = {
-        "en": {
-            "title": "Kingshot KvK Prep",
-            "tagline": "Prepare your kingdom. Dominate KvK.",
-            "welcome": "Welcome",
-            "intro1": "This tool helps Kingshot players and alliance leadership prepare for Kingdom vs Kingdom.",
-            "intro2": "Players can submit their available resources and speedups, allowing leadership to better coordinate and prepare for KvK.",
-            "how_it_works": "How does it work?",
-            "step1_title": "Your leadership creates an event",
-            "step1_text": "Your alliance leadership creates a KvK event and shares the link with the players.",
-            "step2_title": "Players submit their information",
-            "step2_text": "Enter your player information, resources and available speedups.",
-            "step3_title": "Leadership coordinates KvK",
-            "step3_text": "Leadership can use the collected information to coordinate the alliance during KvK.",
-            "guide": "Read the full User Guide & Tutorial →",
-            "language": "Language",
-            "more_languages": "More languages coming soon.",
-            "github": "GitHub",
-            "pf_title": "Submit for",
-            "pf_heading": "Submission Form",
-            "pf_kingdom": "Kingdom",
-            "pf_your_info": "Your Information",
-            "pf_player_id": "Player ID (Numeric)",
-            "pf_player_id_ph": "e.g. 12345678",
-            "pf_player_name": "Player Name",
-            "pf_player_name_ph": "e.g. KingArthur",
-            "pf_alliance": "Alliance",
-            "pf_alliance_ph": "e.g. KVK",
-            "pf_screenshot": "Backpack Screenshot (Optional)",
-            "pf_screenshot_help": "Upload a screenshot of your backpack to help verify your resources.",
-            "pf_day": "Day",
-            "pf_day_construction": "Day 1: Construction",
-            "pf_day_training": "Day 4: Troop Training",
-            "pf_day_help": "Enter resources and select all feasible time slots. More slots give the system more flexibility to match you.",
-            "pf_speedups": "Speedups",
-            "pf_days": "Days",
-            "pf_hours": "Hours",
-            "pf_minutes": "Minutes",
-            "pf_truegold": "TrueGold",
-            "pf_tempered_truegold": "Tempered TrueGold",
-            "pf_truegold_dust": "TrueGold Dust",
-            "pf_submit": "Submit All Entries",
-            "pf_construction": "Construction",
-            "pf_training": "Training",
-            "pf_research": "Research",
-            "pf_err_player_id": "Player ID must be numeric.",
-            "pf_err_player_name": "Please enter a valid Player Name.",
-            "pf_err_no_day": "Please enter resource data for at least one event day.",
-            "pf_err_no_slots": "You must select at least one time slot for: ",
-            "pf_optional": "optional",
-            "pf_combo_help": "Construction and research run together on day 5. Your construction and research resources from above are added up. Select time slots only if you want to join day 5.",
-            "pf_err_combo_no_resources": "You selected day 5 time slots, but entered no construction or research resources.",
-            "pf_fetching": "Looking up…",
-            "pf_found": "Success!",
-            "pf_not_found": "Not found, enter your name yourself",
-            "pf_lookup_unavailable": "Lookup unavailable",
-            "reg_closes": "Registration closes",
-            "reg_your_time": "your time",
-            "reg_time_left": "left",
-            "view_schedule": "View the schedule",
-            "closed_title": "Registration is closed",
-            "closed_text": "Sign-ups for this event are closed. You can still view the schedule.",
-            "submitted_title": "Your registration has been received!",
-            "submitted_thanks": "Thank you",
-            "submitted_days": "You signed up for:",
-            "submitted_change": "Made a mistake? Fill in the form again: your new entry replaces the old one.",
-            "submitted_change_btn": "Change my registration",
-        },
-
-        "tr": {
-            "title": "Kingshot KvK Hazırlığı",
-            "tagline": "Krallığını hazırla. KvK'ya hükmet.",
-            "welcome": "Hoş Geldiniz",
-            "intro1": "Bu araç, Kingshot oyuncularının ve ittifak liderlerinin Krallıklar Arası Savaş'a hazırlanmasına yardımcı olur.",
-            "intro2": "Oyuncular sahip oldukları kaynakları ve hızlandırmaları göndererek liderliğin KvK için daha iyi koordinasyon ve hazırlık yapmasını sağlar.",
-            "how_it_works": "Nasıl çalışır?",
-            "step1_title": "Liderliğiniz bir etkinlik oluşturur",
-            "step1_text": "İttifak liderliğiniz bir KvK etkinliği oluşturur ve bağlantıyı oyuncularla paylaşır.",
-            "step2_title": "Oyuncular bilgilerini gönderir",
-            "step2_text": "Oyuncu bilgilerinizi, kaynaklarınızı ve mevcut hızlandırmalarınızı girin.",
-            "step3_title": "Liderlik KvK'yı koordine eder",
-            "step3_text": "Liderlik, toplanan bilgileri kullanarak KvK sırasında ittifakı koordine edebilir.",
-            "guide": "Kullanım Kılavuzu ve Eğitimin tamamını okuyun →",
-            "language": "Dil",
-            "more_languages": "Daha fazla dil yakında eklenecek.",
-            "github": "GitHub",
-            "pf_title": "Katılım:",
-            "pf_heading": "Katılım Formu",
-            "pf_kingdom": "Krallık",
-            "pf_your_info": "Bilgileriniz",
-            "pf_player_id": "Oyuncu ID (Sayısal)",
-            "pf_player_id_ph": "örn. 12345678",
-            "pf_player_name": "Oyuncu Adı",
-            "pf_player_name_ph": "örn. KingArthur",
-            "pf_alliance": "İttifak",
-            "pf_alliance_ph": "örn. KVK",
-            "pf_screenshot": "Çanta Ekran Görüntüsü (Opsiyonel)",
-            "pf_screenshot_help": "Kaynaklarınızın doğrulanmasına yardımcı olmak için çantanızın ekran görüntüsünü yükleyin.",
-            "pf_day": "Gün",
-            "pf_day_construction": "1. Gün: İnşaat",
-            "pf_day_training": "4. Gün: Asker Eğitimi",
-            "pf_day_help": "Kaynaklarınızı girin ve uygun olan tüm zaman aralıklarını seçin. Daha fazla aralık seçmek eşleştirme esnekliğini artırır.",
-            "pf_speedups": "Hızlandırmalar",
-            "pf_days": "Gün",
-            "pf_hours": "Saat",
-            "pf_minutes": "Dakika",
-            "pf_truegold": "TrueGold",
-            "pf_tempered_truegold": "Tempered TrueGold",
-            "pf_truegold_dust": "TrueGold Tozu",
-            "pf_submit": "Tümünü Gönder",
-            "pf_construction": "İnşaat",
-            "pf_training": "Eğitim",
-            "pf_research": "Araştırma",
-            "pf_err_player_id": "Oyuncu ID sayısal olmalıdır.",
-            "pf_err_player_name": "Lütfen geçerli bir oyuncu adı girin.",
-            "pf_err_no_day": "Lütfen en az bir etkinlik günü için kaynak bilgisi girin.",
-            "pf_err_no_slots": "Şu gün için en az bir zaman aralığı seçmelisiniz: ",
-        },
-
-        "ru": {
-            "title": "Подготовка к KvK в Kingshot",
-            "tagline": "Подготовьте своё королевство. Победите в KvK.",
-            "welcome": "Добро пожаловать",
-            "intro1": "Этот инструмент помогает игрокам Kingshot и руководству альянса подготовиться к войне королевств.",
-            "intro2": "Игроки могут указать доступные ресурсы и ускорения, чтобы руководство могло лучше координировать подготовку к KvK.",
-            "how_it_works": "Как это работает?",
-            "step1_title": "Руководство создаёт событие",
-            "step1_text": "Руководство вашего альянса создаёт событие KvK и отправляет ссылку игрокам.",
-            "step2_title": "Игроки отправляют информацию",
-            "step2_text": "Укажите информацию об игроке, ресурсы и доступные ускорения.",
-            "step3_title": "Руководство координирует KvK",
-            "step3_text": "Руководство использует собранную информацию для координации альянса во время KvK.",
-            "guide": "Открыть полное руководство и инструкцию →",
-            "language": "Язык",
-            "more_languages": "Скоро появятся новые языки.",
-            "github": "GitHub",
-            "pf_title": "Заявка на",
-            "pf_heading": "Форма заявки",
-            "pf_kingdom": "Королевство",
-            "pf_your_info": "Ваши данные",
-            "pf_player_id": "ID игрока (число)",
-            "pf_player_id_ph": "напр. 12345678",
-            "pf_player_name": "Имя игрока",
-            "pf_player_name_ph": "напр. KingArthur",
-            "pf_alliance": "Альянс",
-            "pf_alliance_ph": "напр. KVK",
-            "pf_screenshot": "Скриншот рюкзака (необязательно)",
-            "pf_screenshot_help": "Загрузите скриншот рюкзака, чтобы подтвердить ваши ресурсы.",
-            "pf_day": "День",
-            "pf_day_construction": "День 1: Строительство",
-            "pf_day_training": "День 4: Обучение войск",
-            "pf_day_help": "Укажите ресурсы и выберите все подходящие временные слоты. Чем больше слотов, тем проще вас распределить.",
-            "pf_speedups": "Ускорения",
-            "pf_days": "Дни",
-            "pf_hours": "Часы",
-            "pf_minutes": "Минуты",
-            "pf_truegold": "TrueGold",
-            "pf_tempered_truegold": "Tempered TrueGold",
-            "pf_truegold_dust": "Пыль TrueGold",
-            "pf_submit": "Отправить всё",
-            "pf_construction": "Строительство",
-            "pf_training": "Обучение",
-            "pf_research": "Исследование",
-            "pf_err_player_id": "ID игрока должен быть числом.",
-            "pf_err_player_name": "Введите корректное имя игрока.",
-            "pf_err_no_day": "Укажите ресурсы хотя бы для одного дня события.",
-            "pf_err_no_slots": "Выберите хотя бы один слот для: ",
-        },
-
-        "nl": {
-            "title": "Kingshot KvK Voorbereiding",
-            "tagline": "Bereid je koninkrijk voor. Beheers KvK.",
-            "welcome": "Welkom",
-            "intro1": "Deze tool helpt Kingshot-spelers en alliantie-leiders zich voor te bereiden op Kingdom vs Kingdom.",
-            "intro2": "Spelers kunnen hun beschikbare grondstoffen en speedups doorgeven, zodat de leiding de KvK beter kan coördineren en voorbereiden.",
-            "how_it_works": "Hoe werkt het?",
-            "step1_title": "Jullie leiding maakt een event aan",
-            "step1_text": "De leiding van je alliantie maakt een KvK-event aan en deelt de link met de spelers.",
-            "step2_title": "Spelers geven hun informatie door",
-            "step2_text": "Vul je spelersinformatie, grondstoffen en beschikbare speedups in.",
-            "step3_title": "De leiding coördineert KvK",
-            "step3_text": "De leiding kan de verzamelde informatie gebruiken om de alliantie tijdens KvK te coördineren.",
-            "guide": "Bekijk de volledige gebruikershandleiding en tutorial →",
-            "language": "Taal",
-            "more_languages": "Meer talen volgen binnenkort.",
-            "github": "GitHub",
-            "pf_title": "Inschrijven voor",
-            "pf_heading": "Inschrijfformulier",
-            "pf_kingdom": "Kingdom",
-            "pf_your_info": "Jouw gegevens",
-            "pf_player_id": "Speler-ID (numeriek)",
-            "pf_player_id_ph": "bijv. 12345678",
-            "pf_player_name": "Spelersnaam",
-            "pf_player_name_ph": "bijv. KingArthur",
-            "pf_fetching": "Opzoeken…",
-            "pf_found": "Gevonden!",
-            "pf_not_found": "Niet gevonden, vul je naam zelf in",
-            "pf_lookup_unavailable": "Opzoeken niet beschikbaar",
-            "reg_closes": "Inschrijving sluit",
-            "reg_your_time": "jouw tijd",
-            "reg_time_left": "te gaan",
-            "view_schedule": "Bekijk het rooster",
-            "closed_title": "Inschrijving is gesloten",
-            "closed_text": "Inschrijven voor dit event kan niet meer. Je kunt het rooster nog wel bekijken.",
-            "submitted_title": "Je inschrijving is ontvangen!",
-            "submitted_thanks": "Bedankt",
-            "submitted_days": "Je hebt je ingeschreven voor:",
-            "submitted_change": "Foutje gemaakt? Vul het formulier opnieuw in: je nieuwe inschrijving vervangt de oude.",
-            "submitted_change_btn": "Inschrijving wijzigen",
-            "pf_alliance": "Alliantie",
-            "pf_alliance_ph": "bijv. KVK",
-            "pf_screenshot": "Screenshot rugzak (optioneel)",
-            "pf_screenshot_help": "Upload een screenshot van je rugzak zodat je grondstoffen geverifieerd kunnen worden.",
-            "pf_day": "Dag",
-            "pf_day_construction": "Dag 1: Bouwen",
-            "pf_day_training": "Dag 4: Troepentraining",
-            "pf_day_help": "Vul je grondstoffen in en selecteer alle tijdsloten die je kunt. Hoe meer sloten, hoe makkelijker we je kunnen inplannen.",
-            "pf_speedups": "Speedups",
-            "pf_days": "Dagen",
-            "pf_hours": "Uren",
-            "pf_minutes": "Minuten",
-            "pf_truegold": "TrueGold",
-            "pf_tempered_truegold": "Tempered TrueGold",
-            "pf_truegold_dust": "TrueGold Dust",
-            "pf_submit": "Alles versturen",
-            "pf_construction": "Bouwen",
-            "pf_training": "Training",
-            "pf_research": "Research",
-            "pf_err_player_id": "Speler-ID moet numeriek zijn.",
-            "pf_err_player_name": "Vul een geldige spelersnaam in.",
-            "pf_err_no_day": "Vul voor minstens één eventdag grondstoffen in.",
-            "pf_err_no_slots": "Je moet minstens één tijdslot kiezen voor: ",
-        },
-
-        "de": {
-            "title": "Kingshot KvK Vorbereitung",
-            "tagline": "Bereitet euer Königreich vor. Bezwingt KvK.",
-            "welcome": "Willkommen",
-            "intro1": "Dieses Tool hilft Kingshot-Spielern und der Allianzleitung bei der Vorbereitung auf Kingdom vs Kingdom.",
-            "intro2": "Spieler können ihre verfügbaren Ressourcen und Beschleuniger angeben, damit die Leitung KvK besser koordinieren und vorbereiten kann.",
-            "how_it_works": "Wie funktioniert es?",
-            "step1_title": "Eure Leitung erstellt ein Event",
-            "step1_text": "Die Allianzleitung erstellt ein KvK-Event und teilt den Link mit den Spielern.",
-            "step2_title": "Spieler übermitteln ihre Informationen",
-            "step2_text": "Gebt eure Spielerinformationen, Ressourcen und verfügbaren Beschleuniger ein.",
-            "step3_title": "Die Leitung koordiniert KvK",
-            "step3_text": "Die Leitung kann die gesammelten Informationen nutzen, um die Allianz während KvK zu koordinieren.",
-            "guide": "Vollständige Anleitung und Tutorial lesen →",
-            "language": "Sprache",
-            "more_languages": "Weitere Sprachen folgen bald.",
-            "github": "GitHub",
-            "pf_title": "Anmeldung für",
-            "pf_heading": "Anmeldeformular",
-            "pf_kingdom": "Königreich",
-            "pf_your_info": "Deine Angaben",
-            "pf_player_id": "Spieler-ID (numerisch)",
-            "pf_player_id_ph": "z. B. 12345678",
-            "pf_player_name": "Spielername",
-            "pf_player_name_ph": "z. B. KingArthur",
-            "pf_alliance": "Allianz",
-            "pf_alliance_ph": "z. B. KVK",
-            "pf_screenshot": "Screenshot des Rucksacks (optional)",
-            "pf_screenshot_help": "Lade einen Screenshot deines Rucksacks hoch, damit deine Ressourcen überprüft werden können.",
-            "pf_day": "Tag",
-            "pf_day_construction": "Tag 1: Bau",
-            "pf_day_training": "Tag 4: Truppenausbildung",
-            "pf_day_help": "Gib deine Ressourcen ein und wähle alle möglichen Zeitfenster aus. Je mehr Zeitfenster, desto einfacher lässt du dich einplanen.",
-            "pf_speedups": "Beschleuniger",
-            "pf_days": "Tage",
-            "pf_hours": "Stunden",
-            "pf_minutes": "Minuten",
-            "pf_truegold": "TrueGold",
-            "pf_tempered_truegold": "Tempered TrueGold",
-            "pf_truegold_dust": "TrueGold-Staub",
-            "pf_submit": "Alles absenden",
-            "pf_construction": "Bau",
-            "pf_training": "Ausbildung",
-            "pf_research": "Forschung",
-            "pf_err_player_id": "Die Spieler-ID muss numerisch sein.",
-            "pf_err_player_name": "Bitte gib einen gültigen Spielernamen ein.",
-            "pf_err_no_day": "Bitte gib für mindestens einen Event-Tag Ressourcen an.",
-            "pf_err_no_slots": "Du musst mindestens ein Zeitfenster auswählen für: ",
-        },
-
-        "fr": {
-            "title": "Préparation KvK Kingshot",
-            "tagline": "Préparez votre royaume. Dominez le KvK.",
-            "welcome": "Bienvenue",
-            "intro1": "Cet outil aide les joueurs de Kingshot et les dirigeants d'alliance à se préparer pour Kingdom vs Kingdom.",
-            "intro2": "Les joueurs peuvent indiquer leurs ressources et accélérations disponibles afin que les dirigeants puissent mieux coordonner la préparation au KvK.",
-            "how_it_works": "Comment ça marche ?",
-            "step1_title": "Votre direction crée un événement",
-            "step1_text": "La direction de votre alliance crée un événement KvK et partage le lien avec les joueurs.",
-            "step2_title": "Les joueurs envoient leurs informations",
-            "step2_text": "Saisissez vos informations de joueur, vos ressources et vos accélérations disponibles.",
-            "step3_title": "La direction coordonne le KvK",
-            "step3_text": "La direction peut utiliser les informations recueillies pour coordonner l'alliance pendant le KvK.",
-            "guide": "Lire le guide et tutoriel complet →",
-            "language": "Langue",
-            "more_languages": "D'autres langues seront bientôt disponibles.",
-            "github": "GitHub",
-            "pf_title": "Inscription pour",
-            "pf_heading": "Formulaire d'inscription",
-            "pf_kingdom": "Royaume",
-            "pf_your_info": "Vos informations",
-            "pf_player_id": "ID joueur (numérique)",
-            "pf_player_id_ph": "ex. 12345678",
-            "pf_player_name": "Nom du joueur",
-            "pf_player_name_ph": "ex. KingArthur",
-            "pf_alliance": "Alliance",
-            "pf_alliance_ph": "ex. KVK",
-            "pf_screenshot": "Capture du sac à dos (facultatif)",
-            "pf_screenshot_help": "Téléversez une capture de votre sac à dos pour aider à vérifier vos ressources.",
-            "pf_day": "Jour",
-            "pf_day_construction": "Jour 1 : Construction",
-            "pf_day_training": "Jour 4 : Entraînement des troupes",
-            "pf_day_help": "Saisissez vos ressources et sélectionnez tous les créneaux possibles. Plus vous en sélectionnez, plus il est facile de vous placer.",
-            "pf_speedups": "Accélérations",
-            "pf_days": "Jours",
-            "pf_hours": "Heures",
-            "pf_minutes": "Minutes",
-            "pf_truegold": "TrueGold",
-            "pf_tempered_truegold": "Tempered TrueGold",
-            "pf_truegold_dust": "Poussière de TrueGold",
-            "pf_submit": "Tout envoyer",
-            "pf_construction": "Construction",
-            "pf_training": "Entraînement",
-            "pf_research": "Recherche",
-            "pf_err_player_id": "L'ID joueur doit être numérique.",
-            "pf_err_player_name": "Veuillez saisir un nom de joueur valide.",
-            "pf_err_no_day": "Veuillez saisir des ressources pour au moins un jour de l'événement.",
-            "pf_err_no_slots": "Vous devez sélectionner au moins un créneau pour : ",
-        },
-
-        "es": {
-            "title": "Preparación KvK de Kingshot",
-            "tagline": "Prepara tu reino. Domina el KvK.",
-            "welcome": "Bienvenido",
-            "intro1": "Esta herramienta ayuda a los jugadores de Kingshot y a los líderes de alianza a prepararse para Kingdom vs Kingdom.",
-            "intro2": "Los jugadores pueden indicar sus recursos y aceleradores disponibles para que los líderes puedan coordinar mejor la preparación del KvK.",
-            "how_it_works": "¿Cómo funciona?",
-            "step1_title": "El liderazgo crea un evento",
-            "step1_text": "El liderazgo de tu alianza crea un evento de KvK y comparte el enlace con los jugadores.",
-            "step2_title": "Los jugadores envían su información",
-            "step2_text": "Introduce tu información de jugador, recursos y aceleradores disponibles.",
-            "step3_title": "El liderazgo coordina el KvK",
-            "step3_text": "El liderazgo puede utilizar la información recopilada para coordinar la alianza durante el KvK.",
-            "guide": "Leer la guía y tutorial completos →",
-            "language": "Idioma",
-            "more_languages": "Próximamente habrá más idiomas.",
-            "github": "GitHub",
-            "pf_title": "Inscripción para",
-            "pf_heading": "Formulario de inscripción",
-            "pf_kingdom": "Reino",
-            "pf_your_info": "Tus datos",
-            "pf_player_id": "ID de jugador (numérico)",
-            "pf_player_id_ph": "p. ej. 12345678",
-            "pf_player_name": "Nombre de jugador",
-            "pf_player_name_ph": "p. ej. KingArthur",
-            "pf_alliance": "Alianza",
-            "pf_alliance_ph": "p. ej. KVK",
-            "pf_screenshot": "Captura de la mochila (opcional)",
-            "pf_screenshot_help": "Sube una captura de tu mochila para ayudar a verificar tus recursos.",
-            "pf_day": "Día",
-            "pf_day_construction": "Día 1: Construcción",
-            "pf_day_training": "Día 4: Entrenamiento de tropas",
-            "pf_day_help": "Introduce tus recursos y selecciona todas las franjas horarias posibles. Cuantas más franjas, más fácil será asignarte.",
-            "pf_speedups": "Aceleradores",
-            "pf_days": "Días",
-            "pf_hours": "Horas",
-            "pf_minutes": "Minutos",
-            "pf_truegold": "TrueGold",
-            "pf_tempered_truegold": "Tempered TrueGold",
-            "pf_truegold_dust": "Polvo de TrueGold",
-            "pf_submit": "Enviar todo",
-            "pf_construction": "Construcción",
-            "pf_training": "Entrenamiento",
-            "pf_research": "Investigación",
-            "pf_err_player_id": "El ID de jugador debe ser numérico.",
-            "pf_err_player_name": "Introduce un nombre de jugador válido.",
-            "pf_err_no_day": "Introduce recursos para al menos un día del evento.",
-            "pf_err_no_slots": "Debes seleccionar al menos una franja horaria para: ",
-        },
-
-        "pl": {
-            "title": "Przygotowanie KvK Kingshot",
-            "tagline": "Przygotuj swoje królestwo. Zdominuj KvK.",
-            "welcome": "Witamy",
-            "intro1": "To narzędzie pomaga graczom Kingshot i liderom sojuszu przygotować się do Kingdom vs Kingdom.",
-            "intro2": "Gracze mogą podać dostępne zasoby i przyspieszenia, aby liderzy mogli lepiej koordynować przygotowania do KvK.",
-            "how_it_works": "Jak to działa?",
-            "step1_title": "Liderzy tworzą wydarzenie",
-            "step1_text": "Liderzy twojego sojuszu tworzą wydarzenie KvK i udostępniają link graczom.",
-            "step2_title": "Gracze przesyłają informacje",
-            "step2_text": "Podaj informacje o graczu, zasoby i dostępne przyspieszenia.",
-            "step3_title": "Liderzy koordynują KvK",
-            "step3_text": "Liderzy mogą wykorzystać zebrane informacje do koordynowania sojuszu podczas KvK.",
-            "guide": "Przeczytaj pełny przewodnik i samouczek →",
-            "language": "Język",
-            "more_languages": "Wkrótce pojawią się kolejne języki.",
-            "github": "GitHub",
-            "pf_title": "Zgłoszenie na",
-            "pf_heading": "Formularz zgłoszeniowy",
-            "pf_kingdom": "Królestwo",
-            "pf_your_info": "Twoje dane",
-            "pf_player_id": "ID gracza (liczbowe)",
-            "pf_player_id_ph": "np. 12345678",
-            "pf_player_name": "Nazwa gracza",
-            "pf_player_name_ph": "np. KingArthur",
-            "pf_alliance": "Sojusz",
-            "pf_alliance_ph": "np. KVK",
-            "pf_screenshot": "Zrzut ekranu plecaka (opcjonalnie)",
-            "pf_screenshot_help": "Prześlij zrzut ekranu swojego plecaka, aby potwierdzić posiadane zasoby.",
-            "pf_day": "Dzień",
-            "pf_day_construction": "Dzień 1: Budowa",
-            "pf_day_training": "Dzień 4: Szkolenie wojsk",
-            "pf_day_help": "Podaj swoje zasoby i wybierz wszystkie możliwe przedziały czasowe. Im więcej przedziałów, tym łatwiej cię przydzielić.",
-            "pf_speedups": "Przyspieszenia",
-            "pf_days": "Dni",
-            "pf_hours": "Godziny",
-            "pf_minutes": "Minuty",
-            "pf_truegold": "TrueGold",
-            "pf_tempered_truegold": "Tempered TrueGold",
-            "pf_truegold_dust": "Pył TrueGold",
-            "pf_submit": "Wyślij wszystko",
-            "pf_construction": "Budowa",
-            "pf_training": "Szkolenie",
-            "pf_research": "Badania",
-            "pf_err_player_id": "ID gracza musi być liczbą.",
-            "pf_err_player_name": "Podaj prawidłową nazwę gracza.",
-            "pf_err_no_day": "Podaj zasoby dla co najmniej jednego dnia wydarzenia.",
-            "pf_err_no_slots": "Musisz wybrać co najmniej jeden przedział czasowy dla: ",
-        },
-
-        "it": {
-            "title": "Preparazione KvK di Kingshot",
-            "tagline": "Prepara il tuo regno. Domina il KvK.",
-            "welcome": "Benvenuto",
-            "intro1": "Questo strumento aiuta i giocatori di Kingshot e i leader dell'alleanza a prepararsi per Kingdom vs Kingdom.",
-            "intro2": "I giocatori possono indicare le risorse e gli acceleratori disponibili, permettendo ai leader di coordinare meglio la preparazione al KvK.",
-            "how_it_works": "Come funziona?",
-            "step1_title": "La leadership crea un evento",
-            "step1_text": "La leadership della tua alleanza crea un evento KvK e condivide il link con i giocatori.",
-            "step2_title": "I giocatori inviano le informazioni",
-            "step2_text": "Inserisci le informazioni del giocatore, le risorse e gli acceleratori disponibili.",
-            "step3_title": "La leadership coordina il KvK",
-            "step3_text": "La leadership può utilizzare le informazioni raccolte per coordinare l'alleanza durante il KvK.",
-            "guide": "Leggi la guida e il tutorial completi →",
-            "language": "Lingua",
-            "more_languages": "Presto saranno disponibili altre lingue.",
-            "github": "GitHub",
-            "pf_title": "Iscrizione per",
-            "pf_heading": "Modulo di iscrizione",
-            "pf_kingdom": "Regno",
-            "pf_your_info": "I tuoi dati",
-            "pf_player_id": "ID giocatore (numerico)",
-            "pf_player_id_ph": "es. 12345678",
-            "pf_player_name": "Nome giocatore",
-            "pf_player_name_ph": "es. KingArthur",
-            "pf_alliance": "Alleanza",
-            "pf_alliance_ph": "es. KVK",
-            "pf_screenshot": "Screenshot dello zaino (facoltativo)",
-            "pf_screenshot_help": "Carica uno screenshot del tuo zaino per aiutare a verificare le tue risorse.",
-            "pf_day": "Giorno",
-            "pf_day_construction": "Giorno 1: Costruzione",
-            "pf_day_training": "Giorno 4: Addestramento truppe",
-            "pf_day_help": "Inserisci le tue risorse e seleziona tutte le fasce orarie possibili. Più fasce selezioni, più sarà facile assegnarti.",
-            "pf_speedups": "Acceleratori",
-            "pf_days": "Giorni",
-            "pf_hours": "Ore",
-            "pf_minutes": "Minuti",
-            "pf_truegold": "TrueGold",
-            "pf_tempered_truegold": "Tempered TrueGold",
-            "pf_truegold_dust": "Polvere di TrueGold",
-            "pf_submit": "Invia tutto",
-            "pf_construction": "Costruzione",
-            "pf_training": "Addestramento",
-            "pf_research": "Ricerca",
-            "pf_err_player_id": "L'ID giocatore deve essere numerico.",
-            "pf_err_player_name": "Inserisci un nome giocatore valido.",
-            "pf_err_no_day": "Inserisci le risorse per almeno un giorno dell'evento.",
-            "pf_err_no_slots": "Devi selezionare almeno una fascia oraria per: ",
-        },
-
-        "pt": {
-            "title": "Preparação KvK do Kingshot",
-            "tagline": "Prepare seu reino. Domine o KvK.",
-            "welcome": "Bem-vindo",
-            "intro1": "Esta ferramenta ajuda os jogadores de Kingshot e os líderes da aliança a se prepararem para Kingdom vs Kingdom.",
-            "intro2": "Os jogadores podem informar seus recursos e aceleradores disponíveis, permitindo que a liderança coordene melhor a preparação para o KvK.",
-            "how_it_works": "Como funciona?",
-            "step1_title": "A liderança cria um evento",
-            "step1_text": "A liderança da sua aliança cria um evento KvK e compartilha o link com os jogadores.",
-            "step2_title": "Os jogadores enviam suas informações",
-            "step2_text": "Informe seus dados de jogador, recursos e aceleradores disponíveis.",
-            "step3_title": "A liderança coordena o KvK",
-            "step3_text": "A liderança pode usar as informações coletadas para coordenar a aliança durante o KvK.",
-            "guide": "Leia o guia e tutorial completo →",
-            "language": "Idioma",
-            "more_languages": "Mais idiomas em breve.",
-            "github": "GitHub",
-            "pf_title": "Inscrição para",
-            "pf_heading": "Formulário de inscrição",
-            "pf_kingdom": "Reino",
-            "pf_your_info": "Os teus dados",
-            "pf_player_id": "ID do jogador (numérico)",
-            "pf_player_id_ph": "ex. 12345678",
-            "pf_player_name": "Nome do jogador",
-            "pf_player_name_ph": "ex. KingArthur",
-            "pf_alliance": "Aliança",
-            "pf_alliance_ph": "ex. KVK",
-            "pf_screenshot": "Captura de ecrã da mochila (opcional)",
-            "pf_screenshot_help": "Carrega uma captura de ecrã da tua mochila para ajudar a verificar os teus recursos.",
-            "pf_day": "Dia",
-            "pf_day_construction": "Dia 1: Construção",
-            "pf_day_training": "Dia 4: Treino de tropas",
-            "pf_day_help": "Introduz os teus recursos e seleciona todos os horários possíveis. Quantos mais horários, mais fácil será alocar-te.",
-            "pf_speedups": "Acelerações",
-            "pf_days": "Dias",
-            "pf_hours": "Horas",
-            "pf_minutes": "Minutos",
-            "pf_truegold": "TrueGold",
-            "pf_tempered_truegold": "Tempered TrueGold",
-            "pf_truegold_dust": "Pó de TrueGold",
-            "pf_submit": "Enviar tudo",
-            "pf_construction": "Construção",
-            "pf_training": "Treino",
-            "pf_research": "Investigação",
-            "pf_err_player_id": "O ID do jogador tem de ser numérico.",
-            "pf_err_player_name": "Introduz um nome de jogador válido.",
-            "pf_err_no_day": "Introduz recursos para pelo menos um dia do evento.",
-            "pf_err_no_slots": "Tens de selecionar pelo menos um horário para: ",
-        },
-
-        "uk": {
-            "title": "Підготовка до KvK у Kingshot",
-            "tagline": "Підготуйте своє королівство. Перемагайте в KvK.",
-            "welcome": "Ласкаво просимо",
-            "intro1": "Цей інструмент допомагає гравцям Kingshot та керівництву альянсу підготуватися до війни королівств.",
-            "intro2": "Гравці можуть вказати доступні ресурси та прискорення, щоб керівництво могло краще координувати підготовку до KvK.",
-            "how_it_works": "Як це працює?",
-            "step1_title": "Керівництво створює подію",
-            "step1_text": "Керівництво вашого альянсу створює подію KvK і ділиться посиланням з гравцями.",
-            "step2_title": "Гравці надсилають інформацію",
-            "step2_text": "Введіть інформацію про гравця, ресурси та доступні прискорення.",
-            "step3_title": "Керівництво координує KvK",
-            "step3_text": "Керівництво може використовувати зібрану інформацію для координації альянсу під час KvK.",
-            "guide": "Відкрити повний посібник та інструкцію →",
-            "language": "Мова",
-            "more_languages": "Незабаром з'являться нові мови.",
-            "github": "GitHub",
-            "pf_title": "Заявка на",
-            "pf_heading": "Форма заявки",
-            "pf_kingdom": "Королівство",
-            "pf_your_info": "Ваші дані",
-            "pf_player_id": "ID гравця (число)",
-            "pf_player_id_ph": "напр. 12345678",
-            "pf_player_name": "Ім'я гравця",
-            "pf_player_name_ph": "напр. KingArthur",
-            "pf_alliance": "Альянс",
-            "pf_alliance_ph": "напр. KVK",
-            "pf_screenshot": "Скриншот рюкзака (необов'язково)",
-            "pf_screenshot_help": "Завантажте скриншот рюкзака, щоб підтвердити ваші ресурси.",
-            "pf_day": "День",
-            "pf_day_construction": "День 1: Будівництво",
-            "pf_day_training": "День 4: Навчання військ",
-            "pf_day_help": "Вкажіть ресурси та оберіть усі можливі часові слоти. Чим більше слотів, тим легше вас розподілити.",
-            "pf_speedups": "Прискорення",
-            "pf_days": "Дні",
-            "pf_hours": "Години",
-            "pf_minutes": "Хвилини",
-            "pf_truegold": "TrueGold",
-            "pf_tempered_truegold": "Tempered TrueGold",
-            "pf_truegold_dust": "Пил TrueGold",
-            "pf_submit": "Надіслати все",
-            "pf_construction": "Будівництво",
-            "pf_training": "Навчання",
-            "pf_research": "Дослідження",
-            "pf_err_player_id": "ID гравця має бути числом.",
-            "pf_err_player_name": "Введіть коректне ім'я гравця.",
-            "pf_err_no_day": "Вкажіть ресурси щонайменше для одного дня події.",
-            "pf_err_no_slots": "Оберіть щонайменше один слот для: ",
-        },
-    }
-
-    # Texts added with the step-by-step form (English and Dutch; the other
-    # languages fall back to English for these until they are translated).
-    for _language, _texts in i18n_v2.EXTRA_TRANSLATIONS.items():
-        TRANSLATIONS.setdefault(_language, {}).update(_texts)
-
-    RTL_LANGUAGES = {"ar"}
+    # Texts of the player pages: app/translations/<language>.json
+    SUPPORTED_LANGUAGES = translations.AVAILABLE_LANGUAGES
+    TRANSLATIONS = translations.TEXTS
+    RTL_LANGUAGES = translations.RTL_LANGUAGES
 
     # Added to the links of the stylesheet and script: changes whenever one of
     # them changes, so phones never keep using an old copy.
@@ -813,11 +225,31 @@ def create_app():
         language = session.get("language", "en")
         return language if language in SUPPORTED_LANGUAGES else "en"
 
-    def translate(key):
-        language = get_locale()
-        return TRANSLATIONS.get(language, TRANSLATIONS["en"]).get(
-            key, TRANSLATIONS["en"].get(key, key)
-        )
+    def translate(key, **values):
+        """The text for `key` in the visitor's language; {name} parts are filled in."""
+        text = TRANSLATIONS.get(get_locale(), TRANSLATIONS["en"]).get(key, key)
+        for name, value in values.items():
+            text = text.replace("{" + name + "}", str(value))
+        return text
+
+    def translate_html(key, **values):
+        """Like translate(), for texts that hold a player's name: the name is
+        shown in bold and kept apart from the direction of the surrounding
+        text (a Latin name inside an Arabic sentence, or the other way round)."""
+        text = str(escape(TRANSLATIONS.get(get_locale(), TRANSLATIONS["en"]).get(key, key)))
+        for name, value in values.items():
+            text = text.replace(
+                "{" + name + "}", f"<strong><bdi>{escape(str(value))}</bdi></strong>"
+            )
+        return Markup(text)
+
+    def tz_note_html():
+        """The note under the time zone switch. "+1" and "−1" keep their sign
+        in front of the digit, also inside right-to-left text."""
+        text = str(escape(translate("tz_note")))
+        for mark in ("+1", "−1"):
+            text = text.replace(mark, f'<span dir="ltr">{mark}</span>')
+        return Markup(text)
 
     @app.route("/language/<language>")
     def set_language(language):
@@ -839,9 +271,11 @@ def create_app():
             "text_direction": "rtl" if get_locale() in RTL_LANGUAGES else "ltr",
             "asset_version": ASSET_VERSION,
             "js_strings": {
-                name: translate(key) for name, key in i18n_v2.JS_STRINGS.items()
+                name: translate(key) for name, key in translations.JS_STRINGS.items()
             },
             "t": translate,
+            "t_html": translate_html,
+            "tz_note_html": tz_note_html,
         }
 
     # Setup Audit Logging
@@ -946,19 +380,33 @@ def create_app():
 
     def day_title(day, active_days_config=None):
         """'Day 1: Construction' in the visitor's language."""
-        if day == "construction":
-            return translate("pf_day_construction")
-        if day == "training":
-            return translate("pf_day_training")
-        if day == "research":
-            number = day_number(day, active_days_config or {})
-            return f'{translate("pf_day")} {number}: {translate("pf_research")}'
-        if day == "combo":
-            return (
-                f'{translate("pf_day")} {logic.COMBO_DAY}: '
-                f'{translate("pf_construction")} + {translate("pf_research")}'
-            )
-        return str(day)
+        names = {
+            "construction": translate("pf_construction"),
+            "research": translate("pf_research"),
+            "training": translate("pf_training"),
+            "combo": f'{translate("pf_construction")} + {translate("pf_research")}',
+        }
+        if day not in names:
+            return str(day)
+        return translate(
+            "day_title", n=day_number(day, active_days_config or {}), name=names[day]
+        )
+
+    def duration_text(total_minutes):
+        """Minutes as '2d 5h 30m', with the units of the visitor's language."""
+        try:
+            total = max(int(total_minutes or 0), 0)
+        except (TypeError, ValueError):
+            total = 0
+        days, hours, minutes = total // 1440, (total % 1440) // 60, total % 60
+        parts = []
+        if days:
+            parts.append(f'{days}{translate("unit_d")}')
+        if hours:
+            parts.append(f'{hours}{translate("unit_h")}')
+        if minutes or not parts:
+            parts.append(f'{minutes}{translate("unit_m")}')
+        return " ".join(parts)
 
     def day_score(day, raw):
         if day == "construction":
@@ -993,12 +441,12 @@ def create_app():
         return f"{(minutes // 60) % 24:02d}:{minutes % 60:02d}"
 
     app.jinja_env.filters["hhmm"] = hhmm
-    app.jinja_env.filters["duration"] = format_minutes
+    app.jinja_env.filters["duration"] = duration_text
     app.jinja_env.globals["day_title"] = day_title
 
     def parse_amount(text):
         """'' -> 0, a whole number -> int, anything else -> None."""
-        text = "".join(str(text or "").split())
+        text = "".join(western_digits(text).split())
         if not text:
             return 0
         if not (text.isascii() and text.isdigit()) or len(text) > 12:
@@ -1318,12 +766,12 @@ def create_app():
         fields = form["fields"]
         for name in ("player_id", "player_name", "alliance_name"):
             fields[name] = " ".join(request.form.get(name, "").split())
-        fields["player_id"] = fields["player_id"].replace(" ", "")
+        fields["player_id"] = western_digits(fields["player_id"].replace(" ", ""))
         fields["avatar_url"] = validate_safe_url(request.form.get("avatar_url")) or ""
         player_id = fields["player_id"]
         player_name = fields["player_name"][:MAX_NAME_LENGTH]
         alliance_name = fields["alliance_name"][:MAX_ALLIANCE_LENGTH]
-        pin = request.form.get("pin", "").strip()
+        pin = western_digits(request.form.get("pin", "").strip())
 
         chosen = [day for day in active_days if day in request.form.getlist("days")]
         form["days"] = chosen
@@ -1337,7 +785,7 @@ def create_app():
                 if field["kind"] == "time":
                     parts = []
                     for suffix in ("_d", "_h", "_m"):
-                        text = request.form.get(field["name"] + suffix, "").strip()
+                        text = western_digits(request.form.get(field["name"] + suffix, "").strip())
                         fields[field["name"] + suffix] = text
                         parts.append(parse_amount(text))
                     if None in parts:
@@ -1345,7 +793,7 @@ def create_app():
                         continue
                     amount = parts[0] * 1440 + parts[1] * 60 + parts[2]
                 else:
-                    text = request.form.get(field["name"], "").strip()
+                    text = western_digits(request.form.get(field["name"], "").strip())
                     fields[field["name"]] = text
                     amount = parse_amount(text)
                     if amount is None:
@@ -1528,8 +976,8 @@ def create_app():
         db = database.get_db()
         event = get_active_event(db)
         event_uid = event["uid"]
-        player_id = "".join(request.form.get("player_id", "").split())
-        pin = request.form.get("pin", "").strip()
+        player_id = western_digits("".join(request.form.get("player_id", "").split()))
+        pin = western_digits(request.form.get("pin", "").strip())
 
         error = None
         status = 400
@@ -1738,7 +1186,7 @@ def create_app():
     @admin_required
     def admin_reset_pin(event_uid):
         db = database.get_db()
-        player_id = "".join(request.form.get("player_id", "").split())
+        player_id = western_digits("".join(request.form.get("player_id", "").split()))
         if not (player_id.isascii() and player_id.isdigit()):
             flash("Enter the Player ID (digits only) of the player whose PIN you want to reset.", "error")
             return redirect(url_for("admin_dashboard"))
@@ -2575,7 +2023,7 @@ def create_app():
         """Look up a player's name/avatar/alliance server-side (keeps the API key
         private) and tell whether this Player ID is already signed up."""
         data = request.get_json(silent=True)
-        fid = str(data.get("fid") or "").strip() if isinstance(data, dict) else ""
+        fid = western_digits(str(data.get("fid") or "").strip()) if isinstance(data, dict) else ""
         if not (player_lookup.valid_fid(fid) and fid.isascii()):
             return jsonify({"error": "Invalid fid"}), 400
 

@@ -1,7 +1,17 @@
 {# Shared pieces of the player pages #}
 
+{# Times, dates and numbers always read from left to right, also on a right-to-left page #}
 {% macro time_range(start, end) -%}
-<span class="t" data-start="{{ start }}" data-end="{{ end }}">{{ start|hhmm }}–{{ end|hhmm }}</span>
+<span class="t" dir="ltr" data-start="{{ start }}" data-end="{{ end }}">{{ start|hhmm }}–{{ end|hhmm }}</span>
+{%- endmacro %}
+
+{% macro utc_time(stamp) -%}
+<span class="nowrap" dir="ltr">{{ stamp|replace('T', ' ') }} UTC</span>
+{%- endmacro %}
+
+{# A player's name as typed, kept apart from the direction of the text around it #}
+{% macro player_label(alliance_name, player_name) -%}
+{% if alliance_name %}<span class="tag"><bdi>[{{ alliance_name }}]</bdi></span> {% endif %}<bdi>{{ player_name }}</bdi>
 {%- endmacro %}
 
 {% macro tz_switch() %}
@@ -10,14 +20,14 @@
         <button type="button" data-tz="utc" aria-pressed="true">UTC</button>
         <button type="button" data-tz="local" aria-pressed="false"><span class="tz-local-label">{{ t("tz_my_time") }}</span></button>
     </div>
-    <p class="tz-note hint" hidden>{{ t("tz_note") }}</p>
+    <p class="tz-note hint" hidden>{{ tz_note_html() }}</p>
 </div>
 {% endmacro %}
 
 {% macro closing_banner(event, server_now_ms) %}
 {% if event.closes_at %}
 <div id="closing-banner" class="closing" data-closes-at="{{ event.closes_at }}" data-server-now="{{ server_now_ms }}">
-    <div><span class="closing-label">{{ t("reg_closes") }}:</span> <span class="nowrap">{{ event.closes_at|replace('T', ' ') }} UTC</span>
+    <div><span class="closing-label">{{ t("reg_closes") }}:</span> {{ utc_time(event.closes_at) }}
         <span id="closing-local" class="muted nowrap"></span></div>
     <div id="closing-countdown" class="closing-countdown"></div>
 </div>
@@ -29,8 +39,8 @@
     <div class="who">
         <span class="avatar">{% if registration.avatar_url %}<img src="{{ registration.avatar_url }}" alt="" referrerpolicy="no-referrer">{% else %}<span aria-hidden="true">{{ (registration.player_name or '?')[:1]|upper }}</span>{% endif %}</span>
         <div class="who-text">
-            <div class="who-name">{% if registration.alliance_name %}<span class="tag">[{{ registration.alliance_name }}]</span> {% endif %}{{ registration.player_name }}</div>
-            <div class="muted small">{{ t("pf_player_id_short") }} {{ registration.player_id }}</div>
+            <div class="who-name">{{ player_label(registration.alliance_name, registration.player_name) }}</div>
+            <div class="muted small">{{ t("pf_player_id_short") }} <bdi>{{ registration.player_id }}</bdi></div>
         </div>
     </div>
 </section>

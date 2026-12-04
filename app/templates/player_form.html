@@ -4,7 +4,7 @@
 {% set lang_next = url_for('my_edit') if edit else url_for('index') %}
 {% set f = form.fields %}
 
-{% block title %}{{ t("pf_title") }} {{ event.name }}{% endblock %}
+{% block title %}{{ t("edit_heading") if edit else t("nav_signup") }} · {{ event.name }}{% endblock %}
 
 {% block content %}
 <h1 class="h1">{{ t("edit_heading") if edit else t("pf_heading") }}</h1>
@@ -13,7 +13,7 @@
 
 {% if remembered and not edit %}
 <div class="notice notice-info">
-    <p>{{ t("pf_already_registered") }} <strong>{{ remembered.player_name }}</strong>.</p>
+    <p>{{ t_html("pf_device_registered", name=remembered.player_name) }}</p>
     <p><a class="btn btn-small" href="{{ url_for('my_registration') }}">{{ t("nav_my") }}</a></p>
     <p class="hint">{{ t("pf_another_account") }}</p>
 </div>

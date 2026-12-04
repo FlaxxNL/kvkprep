@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% from '_parts.html' import tz_switch, time_range with context %}
+{% from '_parts.html' import tz_switch, time_range, player_label with context %}
 {% set nav = 'schedule' %}
 {% set lang_next = url_for('schedule') %}
 
@@ -33,7 +33,7 @@
         <li class="sched-row {% if a.is_locked %}is-confirmed{% endif %} {% if my_player_id and a.player_id == my_player_id %}is-me{% endif %}">
             <span class="sched-time">{{ time_range(start, start + 30) }}</span>
             <button type="button" class="sched-player" data-copy="{{ a.player_id }}" data-copied="{{ t('sched_copied') }}" title="{{ t('sched_copy_title') }}">
-                <span class="sched-name">{% if a.alliance_name %}<span class="tag">[{{ a.alliance_name }}]</span> {% endif %}{{ a.player_name }}</span>
+                <span class="sched-name">{{ player_label(a.alliance_name, a.player_name) }}</span>
                 <span class="sched-state">{{ t("sched_confirmed") if a.is_locked else t("sched_tentative") }}{% if my_player_id and a.player_id == my_player_id %} · {{ t("sched_you") }}{% endif %}</span>
             </button>
         </li>

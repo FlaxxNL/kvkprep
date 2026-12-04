@@ -1,49 +1,56 @@
-# Deploy op Railway (Free plan) zonder dataverlies
+# Deploying on Railway (Free plan) without losing data
 
-Alle data (database, auditlogs en uploads) staat in `/app/data`. Koppel daar één Railway Volume aan,
-dan blijft alles bewaard bij elke redeploy.
+All data (database, audit logs and uploads) lives in `/app/data`. Attach one Railway Volume to that
+path and everything survives every redeploy.
 
-## Eenmalig instellen
+## One-time setup
 
-1. **Service**: New Project → Deploy from GitHub repo → kies deze repo. Railway herkent de `Dockerfile` vanzelf.
-2. **Volume** (het belangrijkste):
-   rechtsklik op de service (of `Ctrl/Cmd + K`) → **Create Volume** → mount path: **`/app/data`**.
-3. **Variables** (tab *Variables* van de service):
-   | Variabele | Waarde |
+1. **Service**: New Project → Deploy from GitHub repo → pick this repository. Railway finds the `Dockerfile` by itself.
+2. **Volume** (the important part):
+   right-click the service (or press `Ctrl/Cmd + K`) → **Create Volume** → mount path: **`/app/data`**.
+3. **Variables** (the *Variables* tab of the service):
+   | Variable | Value |
    |---|---|
-   | `SECRET_KEY` | lange willekeurige tekst (bijv. `python -c "import secrets;print(secrets.token_urlsafe(48))"`) |
-   | `ADMIN_PASSWORD` | het wachtwoord waarmee admins inloggen op `/admin`. Kies een lang wachtwoord (minstens 10 tekens). Staat deze variabele er niet, dan geldt de oude `SUPERADMIN_SECRET` als wachtwoord. |
-   | `MIGHTPULSE_API_KEY` | optioneel: API-key van https://api.mightpulse.com (inloggen met Discord → Create API key). Vult naam, avatar en alliance automatisch in na het invullen van een Player ID. Zonder key typen spelers hun naam zelf. |
-   | `ADMIN_SESSION_HOURS` | optioneel: hoe lang een admin ingelogd blijft en hoe lang een telefoon een speler onthoudt, in uren (standaard `168` = 7 dagen) |
+   | `SECRET_KEY` | a long random text (for example `python -c "import secrets;print(secrets.token_urlsafe(48))"`). **Never change it afterwards**: all player PINs and logins depend on it. |
+   | `ADMIN_PASSWORD` | the password admins use to log in at `/admin`. Pick a long one (at least 10 characters). If this variable is missing, the older `SUPERADMIN_SECRET` is used as the password. |
+   | `MIGHTPULSE_API_KEY` | optional: API key from https://api.mightpulse.com (log in with Discord → Create API key). Fills in name, avatar and alliance after a player enters a Player ID. Without a key, players type their name themselves. |
+   | `ADMIN_SESSION_HOURS` | optional: how long an admin stays logged in and how long a phone remembers a player, in hours (default `168` = 7 days). |
 
-   Zonder `SECRET_KEY` en een admin-wachtwoord start de app op Railway bewust niet.
-4. **Domein**: Settings → Networking → **Generate Domain**. De app luistert op Railway's `$PORT` (meestal 8080); de target port van het domein moet daarmee overeenkomen.
+   Without `SECRET_KEY` and an admin password the app refuses to start on Railway, on purpose.
+4. **Domain**: Settings → Networking → **Generate Domain**. The app listens on Railway's `$PORT` (usually 8080); the target port of the domain must be the same.
 
-## Vaste links
+## Fixed links
 
-| Link | Voor wie | Wat |
+| Link | For | What |
 |---|---|---|
-| `/` | spelers | inschrijfformulier in stappen (of "inschrijving gesloten") |
-| `/my` | spelers | "Mijn inschrijving": bekijken en wijzigen met Speler-ID + pincode |
-| `/schedule` | iedereen | het rooster, in UTC of in eigen tijd |
-| `/admin` | admins | inloggen en beheren: open/dicht, sluitingstijd, nieuw event starten |
+| `/` | players | the sign-up form, step by step (or "Registration is closed") |
+| `/my` | players | "My registration": view and change it with Player ID + PIN |
+| `/schedule` | everyone | the schedule, in UTC or in the visitor's own time |
+| `/admin` | admins | log in and manage: open/close, closing time, start a new event |
 
-Spelers kiezen bij het inschrijven een pincode van 4 tot 8 cijfers. Daarmee kunnen zij (en alleen zij) hun
-inschrijving later bekijken en wijzigen tot de inschrijving sluit. Pincode vergeten? In het beheer staat
-"Reset a player's PIN"; daarna kiest de speler op `/my` een nieuwe. Na 5 foute pogingen is een pincode
-15 minuten geblokkeerd, na 30 foute pogingen op één dag tot de volgende dag (een reset heft dat op). Welke dagen meedoen stel je in het beheer in bij "Days players can sign up for".
+Players choose a PIN of 4 to 8 digits when they sign up. With it they (and only they) can view and change
+their registration until sign-up closes. Forgot the PIN? The admin page has "Reset a player's PIN"; after
+that the player chooses a new one at `/my`. After 5 wrong attempts a PIN is blocked for 15 minutes, after
+30 wrong attempts in one day until the next day (a reset lifts the block). Which days take part is set on
+the admin page under "Days players can sign up for".
 
-Er is altijd precies één actief event. "Start a new event" in het beheer begint met een lege lijst;
-het vorige event blijft bewaard onder "Previous events" tot je het daar zelf verwijdert.
+There is always exactly one active event. "Start a new event" on the admin page begins with an empty
+list; the previous event is kept under "Previous events" until you delete it there yourself.
 
-## Controleren
+## Languages
 
-- In de deploy-logs mag **geen** regel `WARNING: no Railway Volume attached` staan.
-- Test: schrijf een speler in, klik *Redeploy*, en kijk of de inschrijving er nog is.
+The player pages are available in 14 languages (menu at the top right); English is the default and the
+admin pages are English only. Every language is one file in `app/translations/`. To correct a text, edit
+the part after the colon in that language's file on GitHub and commit; Railway redeploys by itself.
 
-## Goed om te weten (Free plan)
+## Check
 
-- Volume max. 0,5 GB en 1 volume per project: genoeg voor SQLite + logs.
-- De service slaapt na 5–10 min zonder verkeer; het eerste verzoek daarna duurt even.
-- Bij een redeploy is de app kort offline (Railway koppelt het volume aan één deployment tegelijk).
-- Maak af en toe een backup: download `planner.db` met `railway volume files` of `railway ssh`.
+- The deploy logs must **not** contain a line `WARNING: no Railway Volume attached`.
+- Test: sign up a player, click *Redeploy*, and see whether the registration is still there.
+
+## Good to know (Free plan)
+
+- Volume: at most 0.5 GB and 1 volume per project, which is plenty for SQLite and the logs.
+- The service sleeps after 5–10 minutes without traffic; the first request after that takes a moment.
+- During a redeploy the app is offline briefly (Railway attaches the volume to one deployment at a time).
+- Make a backup now and then: download `planner.db` with `railway volume files` or `railway ssh`.

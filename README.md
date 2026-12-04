@@ -1,138 +1,144 @@
-# 👑 Kingdom Appointment Planner
+# Kingdom Appointment Planner (KvK prep)
 
-### *Maximize your Kingdom's Glory with Strategic Buff Management*
+A small web app for **Kingshot** kingdoms that plans the half-hour buff appointments of the
+Kingdom vs Kingdom (KvK) preparation days. Players sign up on their phone with the resources they will
+spend and the times they can be online; leadership lets the planner hand out the slots and publishes the
+schedule.
+
+This copy is set up for **one kingdom**: the links never change, and there is always exactly one active
+event.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/downloads/)
-[![Docker](https://img.shields.io/badge/docker-ready-cyan.svg)](https://www.docker.com/)
-
-In the high-stakes world of **Kingdom vs Kingdom (KvK)**, timing isn't just everything—it's the *only* thing. The **Kingdom Appointment Planner** is a specialized strategic tool designed to synchronize your strongest players with the kingdom's "King's Buffs," ensuring every second of that 30-minute window translates into maximum points.
-
-![Kingdom Appointment Planner Landing Page](app/static/images/landing_page.png)
 
 ---
 
-## 🎯 Why Use the Planner?
+## What it does
 
-Managing a kingdom of hundreds of players manually is a nightmare. This tool automates the heavy lifting:
-
-*   **Eliminate Spreadsheet Fatigue:** No more manual data entry or juggling conflicting time zones.
-*   **Optimal Resource Utilization:** Our "Protected Greedy Algorithm" automatically identifies and assigns players with the highest potential point contribution.
-*   **Fair & Transparent:** Clear, publicly accessible schedules ensure everyone knows when it's their time to shine.
-*   **Full Admin Control:** Balance automation with manual overrides for high-priority VIPs or special circumstances.
-
----
-
-## ✨ Key Features
-
-| Feature | Description |
+| | |
 | :--- | :--- |
-| **Auto-Fetching** | Players enter their ID; the tool fetches their name and avatar directly from the game! |
-| **Smart Scheduling** | Prioritizes players based on Speedups, TrueGold, and availability. |
-| **Multi-Day Support** | Independent schedules for Construction (Day 1), Research (Day 2), Training (Day 4) and a combined Construction + Research day (Day 5). |
-| **Update Submissions** | Players can re-submit at any time; new entries automatically replace old ones to keep data fresh. |
-| **Verification System** | Players can upload backpack screenshots for admins to verify resource claims. |
-| **Heatmap Analytics** | Visualize alliance contributions and slot distribution at a glance. |
-| **Manual Overrides** | "Lock" automated assignments or manually set specific players to specific slots. |
-| **Private Admin Suite** | Secure, tabbed interface for full event management. |
-| **Superadmin Console** | Global cross-event platform analytics, time filters (1w/2w/4w/all), KPIs, and directory with 1-click admin access. |
+| **Step-by-step sign-up** | Built for phones: who you are, which days you join, then per day your resources and time slots, and a final check before sending. |
+| **My registration** | Players view and change their registration until sign-up closes, protected by a PIN of 4 to 8 digits that they choose themselves. |
+| **Player lookup** | With a MightPulse API key the player's name, avatar and alliance are filled in from the Player ID. |
+| **Four prep days** | Construction (Day 1), Research (Day 2), Troop Training (Day 4) and Construction + Research combined (Day 5). Admins switch each day on or off. |
+| **Automatic assignment** | One click hands out the slots, giving priority to the players who contribute the most points. |
+| **Manual control** | Lock an assignment, move a player to a slot by hand, or remove an entry. |
+| **Schedule** | A public, read-only schedule, in UTC or in the visitor's own time zone. |
+| **Open, close, closing time** | Admins open or close sign-up, or set a closing time that players see with a countdown. |
+| **14 languages** | English (default), Türkçe, Русский, Українська, Español, Français, Deutsch, Polski, Italiano, Português, Nederlands, العربية (right to left), 简体中文 and 한국어. The admin pages are English only. |
 
 ---
 
-## 📸 A Visual Tour
+## The links
 
-### 1. Simple Event Setup
-Create a new KvK event in seconds. You'll receive three unique links: one for players, one for the public, and one (secret!) for you.
-![Event Creation](app/static/images/successful_event_creation.png)
-
-### 2. Player-Friendly Submissions
-A clean interface where players can submit their resource levels and all feasible time slots across all three major KvK days. **Tip:** If your resource levels change, just submit again—your record will be updated automatically!
-![Player Submissions](app/static/images/player_detail_submission_page.png)
-
-### 3. Powerful Admin Dashboard
-See a live heatmap of your schedule and a breakdown of alliance impact. The "Assign Appointments" button runs our optimization algorithm in real-time.
-![Admin Dashboard](app/static/images/admin_interface_for_appointment_distribution.png)
-
-### 4. Precision Control
-Need to make a quick change? Manually assign players or lock existing appointments to protect them from future auto-shuffles.
-![Manual Overrides](app/static/images/manual_appointment_overrides.png)
-
-### 5. The Finalized Schedule
-When you're ready, publish a beautiful, mobile-friendly schedule that the entire kingdom can access.
-![Finalized Schedule](app/static/images/finalized_schedule.png)
+| Link | For | What |
+| :--- | :--- | :--- |
+| `/` | players | the sign-up form (or "Registration is closed") |
+| `/my` | players | My registration: view and change it with Player ID + PIN |
+| `/schedule` | everyone | the schedule |
+| `/admin` | admins | log in and manage the event |
 
 ---
 
-## 🧠 The "Protected Greedy" Algorithm
+## Administrator's guide
 
-To ensure the Kingdom generates the absolute maximum points during KvK, the planner uses a specialized optimization strategy:
+1. **Log in** at `/admin` with the shared `ADMIN_PASSWORD`.
+2. **Prepare the event.** Under the settings, choose the days players can sign up for, open sign-up and,
+   if you like, set a closing time (UTC).
+3. **Share the link** to the site with your kingdom. Players sign up at `/` and can change their
+   registration at `/my` until sign-up closes.
+4. **Assign.** On each day's tab, the heatmap shows how many players can make each slot. Click
+   **Assign Appointments** to let the planner fill the slots. Adjust by hand where needed and **Lock** the
+   slots you are happy with; locked slots are never moved by a later run.
+5. **Publish.** Everyone can follow the result at `/schedule`. Locked slots show as "Confirmed", the
+   others as "Not final yet". **Export CSV** gives you the list per day.
+6. **Next KvK.** "Start a new event" begins with an empty list. Players keep using the same links; the
+   previous event is kept under "Previous events" until you delete it.
 
-1.  **Scoring:** Every player is assigned a "Potential Score" based on their available speedups and rare resources (like TrueGold).
-2.  **Ranking:** The algorithm sorts all submissions from highest score to lowest.
-3.  **Greedy Assignment:** Starting with the highest-ranked player, the system searches for an open slot that matches the player's submitted availability.
-4.  **Protection (Locking):** Administrators can "Lock" any appointment. The algorithm treats locked slots as immutable—it will never move a locked player, even if a higher-scoring player becomes available later. This allows leadership to guarantee slots for critical contributors while letting the algorithm handle the rest.
-
----
-
-## 📖 Administrator's Guide
-
-### Step 1: Launch your Event
-Give your event a name (e.g., "KvK Season 12"). Every event uses the same days: Construction (Day 1), Research (Day 2), Training (Day 4) and Construction + Research combined (Day 5). On Day 5 a player's construction and research scores are added up; joining Day 5 is optional for players. Save the **Admin URL**—this is your private key!
-
-### Step 2: Data Collection & Verification
-Share the **Player URL** with your kingdom. 
-
-*   **Verification:** Encourage players to upload screenshots of their backpack. You can view these images directly in the Admin Dashboard to verify their resource claims.
-*   **Live Updates:** If a player earns more speedups, they can simply use the link again. The system recognizes their Player ID and updates their existing entry.
-
-### Step 3: Optimization
-Click **Assign Appointments**. The system will fill the slots, prioritizing players with the most resources. Review the results, make manual tweaks if needed, and "Lock" the slots you are happy with.
-
-### Step 4: Go Live!
-Share the **Finalized Schedule URL**. It's read-only and always reflects your latest locked/assigned appointments.
+**A player forgot the PIN?** Use "Reset a player's PIN" on the admin page. The player then chooses a new
+PIN at `/my`. After 5 wrong attempts a PIN is blocked for 15 minutes, and after 30 wrong attempts in one
+day until the next day; a reset lifts the block.
 
 ---
 
-## 🚀 Quick Start (Docker)
+## How slots are assigned
 
-The application is fully containerized for a one-command deployment.
+1. **Score.** Every registration gets a score for that day:
+   - Construction: speedup minutes × 30 + TrueGold × 2,000 + Tempered TrueGold × 30,000
+   - Research: speedup minutes × 30 + TrueGold Dust × 1,000
+   - Troop Training: speedup minutes × 90
+   - Construction + Research (Day 5): the construction and research scores added up
+2. **Rank.** Registrations are sorted from the highest score down.
+3. **Assign.** Starting at the top, each player gets a free slot out of the times they ticked.
+4. **Protect.** Locked appointments are never moved, even when a higher-scoring player signs up later.
 
-*   **Clone the Repository:**
+---
+
+## Languages and translations
+
+Every language is one file in `app/translations/`, for example `ar.json` for Arabic. `en.json` is the
+source; the other files have the same keys.
+
+- **Correcting a text:** open the language's file, change the text after the colon, and leave the key
+  (before the colon) and anything in `{curly braces}` as it is.
+- **Adding a language:** copy `en.json` to `<code>.json`, translate the values, and add the code and the
+  language's name to `LANGUAGES` in `app/translations/__init__.py`.
+
+A text that is missing in a language is shown in English, and a language whose file is damaged is left
+out of the menu, so a mistake in one file never takes the site down.
+
+The translations were machine-made. Game terms in particular (TrueGold, speedups) deserve a check by a
+native speaker who plays the game.
+
+---
+
+## Running it
+
+### Railway or Azure
+
+See [RAILWAY.md](RAILWAY.md) and [AZURE.md](AZURE.md).
+
+### Docker
+
 ```bash
 git clone https://github.com/FlaxxNL/kvkprep.git
 cd kvkprep
-```
-
-*   **Configure Environment Variables:**
-```bash
-cp .env.example .env
-# Set a custom SECRET_KEY and ADMIN_PASSWORD
-```
-
-*   **Launch with Docker Compose:**
-```bash
+cp .env.example .env      # set SECRET_KEY and ADMIN_PASSWORD
 docker-compose up --build -d
 ```
 
-*   **Access the App:** Open your browser to `http://localhost:12348`.
-*   **Admin:** Visit `http://localhost:12348/admin` and log in with `ADMIN_PASSWORD`.
+Open `http://localhost:12348`; the admin page is at `http://localhost:12348/admin`.
+
+### Settings (environment variables)
+
+| Variable | Meaning |
+| :--- | :--- |
+| `SECRET_KEY` | Long random text that signs sessions and protects the PINs. Required when hosted. **Do not change it later**: all PINs and logins would stop working. |
+| `ADMIN_PASSWORD` | The shared admin password for `/admin`. Required when hosted. |
+| `MIGHTPULSE_API_KEY` | Optional. Enables the player lookup (https://api.mightpulse.com). |
+| `ADMIN_SESSION_HOURS` | Optional. How long an admin stays logged in and a phone remembers a player. Default 168 (7 days). |
+| `ENABLE_SCREENSHOT_UPLOAD` | Optional. `true` lets players add a backpack screenshot for verification. |
+| `DATABASE_PATH` | Where the SQLite database is stored. Default `data/planner.db`. |
+| `PIN_MAX_FAILURES`, `PIN_MAX_FAILURES_PER_VISITOR`, `PIN_MAX_FAILURES_PER_DAY` | Optional. Wrong PIN attempts allowed per player per 15 minutes (5), per visitor per 15 minutes (20) and per player per day (30). |
 
 ---
 
-## 💾 Maintenance & Backups
+## Backups
 
-Keep your data safe with our included utility script:
+- **Backup:** `./scripts/db_util.sh backup`
+- **Restore:** `./scripts/db_util.sh restore backups/planner_backup_TIMESTAMP.db`
 
-*   **Backup:** `./scripts/db_util.sh backup`
-*   **Restore:** `./scripts/db_util.sh restore backups/planner_backup_TIMESTAMP.db`
-
----
-
-## 🛡️ Security & Access Control
-
-*   **One kingdom, fixed links:** players sign up at `/`, the schedule is at `/schedule`, admins manage everything at `/admin`. There is always exactly one active event; starting a new event keeps the previous one under "Previous events".
-*   **Admin login:** `/admin` asks for the shared `ADMIN_PASSWORD` and keeps admins logged in with a signed session cookie (no secrets in URLs). Five wrong attempts block further tries from that address for 15 minutes.
+On Railway and Azure, see the hosting guides above.
 
 ---
 
-*Built with ❤️ for the KingShot community. Dominate your KvK!* ⚔️
+## Security
+
+- **Admin login:** `/admin` asks for the shared `ADMIN_PASSWORD` and keeps admins logged in with a signed
+  session cookie (no secrets in links). Five wrong attempts block further tries from that address for
+  15 minutes.
+- **Player PINs** are stored as salted hashes, never in readable form, and are never written to the logs.
+- **Audit log:** sign-ups, changes, PIN resets and admin actions are written to `logs/audit.log`.
+
+---
+
+*Built for the Kingshot community.*

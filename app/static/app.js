@@ -28,8 +28,25 @@
         while (node.firstChild) node.removeChild(node.firstChild);
     }
 
+    // Digits typed on an Arabic, Persian or full-width (Chinese, Japanese,
+    // Korean) keyboard as plain 0-9, like the server does (western_digits)
+    function westernDigits(value) {
+        return String(value).replace(/[\u0660-\u0669\u06F0-\u06F9\uFF10-\uFF19]/g, function (digit) {
+            var code = digit.charCodeAt(0);
+            return String(code - (code >= 0xFF10 ? 0xFF10 : code >= 0x06F0 ? 0x06F0 : 0x0660));
+        });
+    }
+
     function capitalize(message) {
-        return message ? message.charAt(0).toUpperCase() + message.slice(1) : '';
+        if (!message) return '';
+        var first = message.charAt(0);
+        try {
+            // In the page's language: Turkish "i" becomes "İ", not "I"
+            first = first.toLocaleUpperCase(doc.documentElement.getAttribute('lang') || undefined);
+        } catch (error) {
+            first = first.toUpperCase();
+        }
+        return first + message.slice(1);
     }
 
     // Translated texts, handed over by the page
@@ -44,7 +61,7 @@
         var result = I18N[key] || '';
         if (values) {
             Object.keys(values).forEach(function (name) {
-                result = result.replace('{' + name + '}', values[name]);
+                result = result.split('{' + name + '}').join(String(values[name]));
             });
         }
         return result;
@@ -147,7 +164,7 @@
         function tick() {
             var seconds = Math.floor((closes.getTime() - (Date.now() + clockOffset)) / 1000);
             if (seconds <= 0) {
-                countdown.textContent = '0m ' + text('time_left');
+                countdown.textContent = text('countdown', { time: '0' + text('unit_m') });
                 if (timer) clearInterval(timer);
                 // Reload once to show the "closed" page (never in a loop)
                 var key = 'closing-reload-' + banner.getAttribute('data-closes-at');
@@ -163,11 +180,11 @@
             var hours = Math.floor((seconds % 86400) / 3600);
             var minutes = Math.floor((seconds % 3600) / 60);
             var parts = [];
-            if (days > 0) parts.push(days + 'd');
-            if (days > 0 || hours > 0) parts.push(hours + 'h');
-            parts.push(minutes + 'm');
-            if (days === 0) parts.push((seconds % 60) + 's');
-            countdown.textContent = parts.join(' ') + ' ' + text('time_left');
+            if (days > 0) parts.push(days + text('unit_d'));
+            if (days > 0 || hours > 0) parts.push(hours + text('unit_h'));
+            parts.push(minutes + text('unit_m'));
+            if (days === 0) parts.push((seconds % 60) + text('unit_s'));
+            countdown.textContent = text('countdown', { time: parts.join(' ') });
         }
 
         timer = setInterval(tick, 1000);
@@ -218,9 +235,9 @@
         var days = Math.floor(totalMinutes / 1440);
         var hours = Math.floor((totalMinutes % 1440) / 60);
         var minutes = totalMinutes % 60;
-        if (days > 0) parts.push(days + 'd');
-        if (hours > 0) parts.push(hours + 'h');
-        if (minutes > 0 || !parts.length) parts.push(minutes + 'm');
+        if (days > 0) parts.push(days + text('unit_d'));
+        if (hours > 0) parts.push(hours + text('unit_h'));
+        if (minutes > 0 || !parts.length) parts.push(minutes + text('unit_m'));
         return parts.join(' ');
     }
 
@@ -268,7 +285,7 @@
         function amountOf(wrapper) {
             var total = 0;
             $all('input', wrapper).forEach(function (input) {
-                var value = parseInt(input.value, 10) || 0;
+                var value = parseInt(westernDigits(input.value), 10) || 0;
                 var part = input.getAttribute('data-part');
                 total += value * (part === 'd' ? 1440 : part === 'h' ? 60 : 1);
             });
@@ -282,12 +299,12 @@
         function validate(step) {
             var name = step.getAttribute('data-step');
             if (name === 'who') {
-                var playerId = $('#player_id', form).value.trim();
+                var playerId = westernDigits($('#player_id', form).value.trim());
                 if (!/^[0-9]{1,20}$/.test(playerId)) return text('err_player_id');
                 if (!$('#player_name', form).value.trim()) return text('err_player_name');
                 var pin = $('#pin', form);
                 if (pin) {
-                    var reason = weakPin(pin.value.trim(), playerId);
+                    var reason = weakPin(westernDigits(pin.value.trim()), playerId);
                     if (reason) return text('pin_' + reason);
                 }
                 return '';
@@ -346,8 +363,18 @@
             var who = reviewBlock(text('player'), 'who');
             var name = $('#player_name', form).value.trim();
             var alliance = $('#alliance_name', form).value.trim();
-            who.appendChild(make('div', '', (alliance ? '[' + alliance + '] ' : '') + name));
-            who.appendChild(make('div', 'muted small', 'ID ' + $('#player_id', form).value.trim()));
+            var nameLine = make('div');
+            if (alliance) {
+                var tag = make('span', 'tag');
+                tag.appendChild(make('bdi', '', '[' + alliance + ']'));
+                nameLine.appendChild(tag);
+                nameLine.appendChild(doc.createTextNode(' '));
+            }
+            nameLine.appendChild(make('bdi', '', name));
+            who.appendChild(nameLine);
+            var idLine = make('div', 'muted small', text('id_short') + ' ');
+            idLine.appendChild(make('bdi', '', westernDigits($('#player_id', form).value.trim())));
+            who.appendChild(idLine);
             box.appendChild(who);
 
             activeSteps().forEach(function (step) {
@@ -374,6 +401,7 @@
                 });
                 ranges.forEach(function (range) {
                     var time = make('span', 't');
+                    time.setAttribute('dir', 'ltr');
                     time.setAttribute('data-start', range[0]);
                     time.setAttribute('data-end', range[1]);
                     cell.appendChild(time);
@@ -531,7 +559,7 @@
         }
 
         function lookup() {
-            var playerId = idInput.value.trim();
+            var playerId = westernDigits(idInput.value.trim());
             if (!/^[0-9]+$/.test(playerId)) {
                 setStatus('', '');
                 resetAvatar();
@@ -554,7 +582,7 @@
                     return { ok: response.ok, status: response.status, data: data || {} };
                 });
             }).then(function (result) {
-                if (idInput.value.trim() !== playerId) return; // the ID changed meanwhile
+                if (westernDigits(idInput.value.trim()) !== playerId) return; // the ID changed meanwhile
                 var data = result.data;
                 hint.hidden = !data.registered;
                 if (data.lookup === false) {
@@ -687,14 +715,18 @@
         });
     });
 
-    // Number fields: digits only
-    doc.addEventListener('input', function (event) {
+    // Number fields: digits only. Arabic, Persian and full-width digits are
+    // turned into 0-9 instead of being thrown away.
+    function cleanDigits(event) {
         var target = event.target;
-        if (target && target.hasAttribute && target.hasAttribute('data-digits')) {
-            var digits = target.value.replace(/[^0-9]/g, '');
-            if (digits !== target.value) target.value = digits;
-        }
-    });
+        if (!target || !target.hasAttribute || !target.hasAttribute('data-digits')) return;
+        if (event.isComposing) return; // an input method is still composing: wait for the result
+        var digits = westernDigits(target.value).replace(/[^0-9]/g, '');
+        if (digits !== target.value) target.value = digits;
+    }
+    doc.addEventListener('input', cleanDigits);
+    doc.addEventListener('compositionend', cleanDigits);
+    doc.addEventListener('change', cleanDigits);
 
     doc.documentElement.classList.add('js');
     initTimes();
@@ -717,5 +749,5 @@
     }
 
     // For the automated checks only
-    window.kvkTest = { weakPin: weakPin, duration: duration, grouped: grouped, clock: clock };
+    window.kvkTest = { weakPin: weakPin, duration: duration, grouped: grouped, clock: clock, westernDigits: westernDigits };
 })();
