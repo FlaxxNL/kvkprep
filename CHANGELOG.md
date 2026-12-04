@@ -73,16 +73,8 @@ A rebuild for one kingdom. Developed on branch `v2` in four steps.
 - New database tables and columns are added automatically at the first start; existing sign-ups are
   kept.
 
-### Good to know when upgrading
 
-- Set `ADMIN_PASSWORD` on the hosting platform before going live.
-- **Do not change `SECRET_KEY`:** all PINs and logins would stop working.
-- Players who signed up before this version choose a PIN at their first visit to `/my`.
-- `AUTO_LANGUAGE=false` (optional) makes every first-time visitor start in English.
-- The translations were machine-made. Game terms in particular deserve a check by a native speaker who
-  plays the game.
-
-## Version 1 (November 2026)
+## Version 1.1 (November 2026)
 
 Changes to the original project, before the rebuild.
 
