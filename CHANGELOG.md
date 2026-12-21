@@ -2,6 +2,41 @@
 
 All notable changes to this copy of the Kingdom Appointment Planner, newest first.
 
+## Version 2.1 (December 2026)
+
+A design polish of every page. No new features, no new settings, no database changes. The pages were
+reviewed against the [unslop](https://github.com/heydamir/unslop) checklist by Damir Sokolovsky
+(CC BY 4.0).
+
+### Fixed
+
+- **Admin page on iPhones:** the "Closes automatically at" date field no longer sticks out of its card.
+- **Sign-up form:** the bar with Back and Next is solid, so the form no longer shows through it.
+- **Tabs at the top:** a tab is as wide as its text, so "My registration" stays on one line where it
+  fits.
+- **Admin tables:** the sort arrows are drawn by the page. iPhones showed the old arrow character as a
+  blue emoji.
+- **Admin settings:** the day checkboxes line up under each other.
+- **Step counter:** the form counts one day before any day is ticked ("Step 1 of 4"), so the total no
+  longer jumps from 3 to 4 at the second step.
+- **Contrast:** example texts in fields and "Free" on the schedule are readable now (at least 4.5 to 1).
+- **Keyboard:** the day tabs on the admin page and on the schedule work with the arrow keys, Home and
+  End.
+
+### Changed
+
+- **Plain labels:** no more labels in capitals on the admin page ("Alliance" instead of "ALLIANCE",
+  "Open" instead of "OPEN").
+- **Calmer texts:** no exclamation marks, in all 15 languages. English wording: "Sign-up form", "Your
+  details", "Player name", "Player ID (numbers only)", "Send registration", "Found".
+- **Corners by size:** cards 16 px, buttons, fields and tabs 10 px, labels and time ranges 6 px. Only
+  the progress bar is still fully round.
+- **Lighter type:** two weights (500 and 600) instead of three, and nine sizes instead of 25.
+- **Even spacing:** every margin, padding and gap is a step of 4 px.
+- **Arabic:** more room between lines, and the smallest text is a step larger.
+- **Chinese and Korean:** bolder headings, more room between lines, and line breaks that follow the
+  script.
+
 ## Version 2 (December 2026)
 
 A rebuild for one kingdom. Developed on branch `v2` in four steps.
@@ -72,7 +107,6 @@ A rebuild for one kingdom. Developed on branch `v2` in four steps.
   Tailwind).
 - New database tables and columns are added automatically at the first start; existing sign-ups are
   kept.
-
 
 ## Version 1.1 (November 2026)
 

@@ -54,7 +54,10 @@
             name = tabs[0].getAttribute('data-tab');
         }
         tabs.forEach(function (tab) {
-            tab.setAttribute('aria-selected', tab.getAttribute('data-tab') === name ? 'true' : 'false');
+            var on = tab.getAttribute('data-tab') === name;
+            tab.setAttribute('aria-selected', on ? 'true' : 'false');
+            // Only the chosen tab is in the Tab order; the arrow keys reach the rest
+            tab.setAttribute('tabindex', on ? '0' : '-1');
         });
         $all('[data-panel]').forEach(function (panel) {
             panel.hidden = panel.getAttribute('data-panel') !== name;
@@ -378,7 +381,7 @@
         var copy = target.closest('[data-copy-text]');
         if (copy) {
             copyText(copy.getAttribute('data-copy-text')).then(function () {
-                flashButton(copy, 'Copied!');
+                flashButton(copy, 'Copied');
             }).catch(function () {
                 flashButton(copy, 'Copying is not allowed here');
             });
@@ -401,6 +404,24 @@
         else if (row && !target.closest('input, button, select, a, form, label')) shelfId = row.getAttribute('data-shelf-id');
         var shelf = shelfId ? doc.getElementById(shelfId) : null;
         if (shelf) shelf.hidden = !shelf.hidden;
+    });
+
+    // Day tabs with the keyboard: arrows, Home and End
+    doc.addEventListener('keydown', function (event) {
+        var target = event.target;
+        var tab = target && target.closest ? target.closest('[data-tab]') : null;
+        if (!tab) return;
+        var tabs = $all('[data-tab]');
+        var index = tabs.indexOf(tab);
+        if (event.key === 'ArrowRight') index += 1;
+        else if (event.key === 'ArrowLeft') index -= 1;
+        else if (event.key === 'Home') index = 0;
+        else if (event.key === 'End') index = tabs.length - 1;
+        else return;
+        event.preventDefault();
+        index = (index + tabs.length) % tabs.length;
+        activateTab(tabs[index].getAttribute('data-tab'));
+        tabs[index].focus();
     });
 
     doc.addEventListener('input', function (event) {

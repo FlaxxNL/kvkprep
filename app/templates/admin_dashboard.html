@@ -59,9 +59,9 @@
             <h2 class="card-title">Registration</h2>
             <div class="row">
                 {% if event.is_open %}
-                <span class="pill pill-ok">OPEN</span>
+                <span class="pill pill-ok">Open</span>
                 {% else %}
-                <span class="pill pill-danger">CLOSED</span>
+                <span class="pill pill-danger">Closed</span>
                 {% if event.switched_on %}<span class="muted small">(closing time has passed)</span>{% endif %}
                 {% endif %}
                 <span class="muted small">{{ player_count }} player{{ '' if player_count == 1 else 's' }} signed up</span>

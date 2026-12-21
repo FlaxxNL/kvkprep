@@ -509,8 +509,12 @@
             back.hidden = index === 0;
             next.hidden = last;
             send.hidden = !last;
-            if (bar) bar.style.width = Math.round(((index + 1) / list.length) * 100) + '%';
-            if (progressText) progressText.textContent = text('step_of', { n: index + 1, total: list.length });
+            // Before a day is ticked, count one day anyway: everyone fills in at
+            // least one, so the total does not jump from 3 to 4 at the second step
+            var hasDay = list.some(function (item) { return !!dayOf(item); });
+            var total = list.length + (hasDay || !steps.some(function (item) { return !!dayOf(item); }) ? 0 : 1);
+            if (bar) bar.style.width = Math.round(((index + 1) / total) * 100) + '%';
+            if (progressText) progressText.textContent = text('step_of', { n: index + 1, total: total });
             if (step.getAttribute('data-step') === 'review') buildReview();
             if (!quiet) {
                 if (serverErrors) serverErrors.hidden = true;
@@ -717,15 +721,31 @@
 
         function select(name) {
             tabs.forEach(function (tab) {
-                tab.setAttribute('aria-selected', tab.getAttribute('data-tab') === name ? 'true' : 'false');
+                var on = tab.getAttribute('data-tab') === name;
+                tab.setAttribute('aria-selected', on ? 'true' : 'false');
+                // Only the chosen tab is in the Tab order; the arrow keys reach the rest
+                tab.setAttribute('tabindex', on ? '0' : '-1');
             });
             panels.forEach(function (panel) {
                 panel.hidden = panel.getAttribute('data-panel') !== name;
             });
         }
 
-        tabs.forEach(function (tab) {
+        tabs.forEach(function (tab, index) {
             tab.addEventListener('click', function () { select(tab.getAttribute('data-tab')); });
+            tab.addEventListener('keydown', function (event) {
+                var rtl = doc.documentElement.getAttribute('dir') === 'rtl';
+                var target = -1;
+                if (event.key === 'ArrowRight') target = index + (rtl ? -1 : 1);
+                else if (event.key === 'ArrowLeft') target = index + (rtl ? 1 : -1);
+                else if (event.key === 'Home') target = 0;
+                else if (event.key === 'End') target = tabs.length - 1;
+                else return;
+                event.preventDefault();
+                target = (target + tabs.length) % tabs.length;
+                select(tabs[target].getAttribute('data-tab'));
+                tabs[target].focus();
+            });
         });
 
         // Start on the day with the visitor's own slot, otherwise the first day
