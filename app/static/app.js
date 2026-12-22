@@ -500,10 +500,16 @@
                 index = 0;
                 step = list[0];
             }
+            // Coming from another step: slide in from the side it comes from
+            var from = list.indexOf(current);
+            var moved = !quiet && current && current !== step;
             steps.forEach(function (other) {
+                other.classList.remove('step-forward');
+                other.classList.remove('step-back');
                 if (other === step) other.classList.add('is-current');
                 else other.classList.remove('is-current');
             });
+            if (moved) step.classList.add(index < from ? 'step-back' : 'step-forward');
             current = step;
             var last = index === list.length - 1;
             back.hidden = index === 0;

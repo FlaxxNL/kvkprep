@@ -90,6 +90,11 @@
                 <label for="set-closes-at">Closes automatically at (UTC, optional)</label>
                 <input class="input" type="datetime-local" id="set-closes-at" name="closes_at" value="{{ event.closes_at or '' }}">
             </div>
+            <div class="field">
+                <label for="set-starts-on">Date of Day 1 (UTC, optional)</label>
+                <input class="input" type="date" id="set-starts-on" name="starts_on" value="{{ event.starts_on or '' }}">
+                <p class="hint">With a date, players get an "Add to calendar" button at a confirmed time slot.</p>
+            </div>
             <fieldset class="field wide">
                 <legend>Days players can sign up for</legend>
                 <input type="hidden" name="days_present" value="1">

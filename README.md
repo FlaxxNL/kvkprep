@@ -27,6 +27,8 @@ event.
 | **Schedule** | A public, read-only schedule, in UTC or in the visitor's own time zone. Admins copy it as plain text for the alliance chat or Discord. |
 | **A login per admin** | The main account adds other admins, so the audit log shows who did what. |
 | **Open, close, closing time** | Admins open or close sign-up, or set a closing time that players see with a countdown. |
+| **Add to calendar** | With the date of Day 1 set, a player adds a confirmed time slot to the calendar of their phone, in their own time zone, with a reminder 15 minutes before. |
+| **Link preview** | A shared link shows the event name, a short text and a picture in chat apps such as Discord and WhatsApp. |
 | **15 languages** | English, Türkçe, Русский, Українська, Español, Français, Deutsch, Polski, Italiano, Português, Nederlands, العربية (right to left), 简体中文, 繁體中文 and 한국어. A first-time visitor gets the language of their phone when the app has it, otherwise English. The admin pages are English only. |
 
 ---

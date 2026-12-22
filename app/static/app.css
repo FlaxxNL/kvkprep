@@ -520,6 +520,15 @@ html:not(.js) .js-only { display: none !important; }
 .wizard .step { display: none; }
 .wizard .step.is-current { display: block; }
 
+/* A step slides in from the side it comes from: forward from the end of the
+   line, back from the start. 12px stays inside the page padding. */
+@keyframes step-from-end { from { opacity: 0; transform: translateX(12px); } }
+@keyframes step-from-start { from { opacity: 0; transform: translateX(-12px); } }
+.wizard .step.step-forward { animation: step-from-end 0.2s ease-out; }
+.wizard .step.step-back { animation: step-from-start 0.2s ease-out; }
+[dir="rtl"] .wizard .step.step-forward { animation-name: step-from-start; }
+[dir="rtl"] .wizard .step.step-back { animation-name: step-from-end; }
+
 .actions {
     position: sticky;
     bottom: 0;
@@ -572,6 +581,8 @@ html:not(.js) .js-only { display: none !important; }
 .assigned-state { color: var(--muted); font-size: var(--fs-sm); }
 .assigned-confirmed { border-color: rgba(52, 211, 153, 0.55); background: var(--ok-soft); }
 .assigned-confirmed .assigned-time, .assigned-confirmed .assigned-state { color: var(--ok); }
+.assigned-calendar { display: inline-flex; align-items: center; gap: 8px; margin-top: 12px; border-color: rgba(52, 211, 153, 0.55); color: var(--text); text-decoration: none; }
+.assigned-calendar svg { flex: none; }
 
 /* ---------- Schedule ---------- */
 .tabs { display: flex; gap: 8px; margin-bottom: 12px; padding-bottom: 4px; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
@@ -646,5 +657,5 @@ html:lang(ko) body { word-break: keep-all; }
 html:lang(zh) body { line-break: strict; }
 
 @media (prefers-reduced-motion: reduce) {
-    * { transition: none !important; scroll-behavior: auto !important; }
+    * { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
 }

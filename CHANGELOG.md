@@ -2,6 +2,26 @@
 
 All notable changes to this copy of the Kingdom Appointment Planner, newest first.
 
+## Version 2.2 (December 2026)
+
+Three small extras. One new setting on the admin page and one new database column, added
+automatically at the first start; nothing else changes.
+
+### Added
+
+- **Add to calendar:** on "My registration" a confirmed time slot gets an "Add to calendar" button. The
+  phone opens its own calendar app and shows the slot in the player's time zone, with a reminder 15
+  minutes before. The button appears once an admin has filled in "Date of Day 1" under Settings, and
+  only for a confirmed slot: a tentative slot can still move, and a calendar would not follow.
+- **Link preview:** a link shared in Discord, WhatsApp and similar apps shows the event name, the
+  kingdom number, a short text with the closing time, and a picture.
+- **Steps slide in:** on the sign-up form the next step slides in from the side it comes from. Phones
+  set to "reduce motion" show no movement.
+
+### Changed
+
+- **Progress bar:** moves smoothly again; version 2.1 had switched that off.
+
 ## Version 2.1 (December 2026)
 
 A design polish of every page. No new features, no new settings, no database changes. The pages were
