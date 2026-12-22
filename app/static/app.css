@@ -514,7 +514,7 @@ html:not(.js) .js-only { display: none !important; }
 
 /* ---------- Step-by-step form ---------- */
 .progress { height: 4px; margin-bottom: 8px; overflow: hidden; border-radius: 999px; background: var(--surface-2); }
-.progress-bar { width: 0; height: 100%; border-radius: 999px; background: var(--gold); }
+.progress-bar { width: 0; height: 100%; border-radius: 999px; background: var(--gold); transition: width 0.25s ease; }
 .progress-text { margin-bottom: 12px; color: var(--muted); font-size: var(--fs-sm); font-weight: var(--w-medium); }
 
 .wizard .step { display: none; }
