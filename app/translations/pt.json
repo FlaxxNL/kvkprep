@@ -1,7 +1,6 @@
 {
   "language": "Idioma",
   "pf_heading": "Formulário de inscrição",
-  "pf_kingdom": "Reino",
   "pf_your_info": "Os teus dados",
   "pf_player_id": "ID do jogador (numérico)",
   "pf_player_id_ph": "ex. 12345678",
@@ -98,6 +97,7 @@
   "saved_thanks": "Obrigado, {name}. Isto é o que recebemos:",
   "my_pin_set": "Este é agora o teu PIN para este evento. Memoriza-o: vais precisar dele para alterar a tua inscrição.",
   "my_your_slot": "A tua faixa horária",
+  "my_tentative_note": "Esta hora ainda pode mudar até ser confirmada.",
   "my_add_calendar": "Adicionar ao calendário",
   "my_no_slot_yet": "Ainda não tens nenhuma faixa horária atribuída. Volta a verificar mais tarde.",
   "my_days_off": "Os dias para os quais te inscreveste estão desativados de momento. A tua inscrição para esses dias fica guardada. Ainda te podes inscrever para os outros dias.",

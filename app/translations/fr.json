@@ -1,7 +1,6 @@
 {
   "language": "Langue",
   "pf_heading": "Formulaire d'inscription",
-  "pf_kingdom": "Royaume",
   "pf_your_info": "Vos informations",
   "pf_player_id": "ID joueur (numérique)",
   "pf_player_id_ph": "ex. 12345678",
@@ -98,6 +97,7 @@
   "saved_thanks": "Merci, {name}. Voici ce que nous avons reçu :",
   "my_pin_set": "Voici désormais votre code PIN pour cet événement. Retenez-le : vous en aurez besoin pour modifier votre inscription.",
   "my_your_slot": "Votre créneau",
+  "my_tentative_note": "Cet horaire peut encore changer tant qu'il n'est pas confirmé.",
   "my_add_calendar": "Ajouter au calendrier",
   "my_no_slot_yet": "Aucun créneau attribué pour l'instant. Revenez vérifier plus tard.",
   "my_days_off": "Les jours que vous avez choisis sont désactivés pour le moment. Votre inscription pour ces jours est conservée. Vous pouvez toujours vous inscrire pour les autres jours.",

@@ -1,7 +1,6 @@
 {
   "language": "Language",
   "pf_heading": "Sign-up form",
-  "pf_kingdom": "Kingdom",
   "pf_your_info": "Your details",
   "pf_player_id": "Player ID (numbers only)",
   "pf_player_id_ph": "e.g. 12345678",
@@ -98,6 +97,7 @@
   "saved_thanks": "Thank you, {name}. This is what we have received:",
   "my_pin_set": "This is now your PIN for this event. Remember it: you need it to change your registration.",
   "my_your_slot": "Your time slot",
+  "my_tentative_note": "This time can still change until it is confirmed.",
   "my_add_calendar": "Add to calendar",
   "my_no_slot_yet": "No time slot assigned yet. Check again later.",
   "my_days_off": "The days you signed up for are switched off at the moment. Your sign-up for those days is kept. You can still sign up for the other days.",

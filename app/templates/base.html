@@ -9,7 +9,7 @@
     {# What chat apps such as Discord and WhatsApp show when the link is shared #}
     <meta name="description" content="{{ share_description(event) }}">
     <meta property="og:type" content="website">
-    <meta property="og:title" content="{{ event.name }}{% if event.server_id %} · {{ t('pf_kingdom') }} #{{ event.server_id }}{% endif %}">
+    <meta property="og:title" content="{{ event.name }}">
     <meta property="og:description" content="{{ share_description(event) }}">
     <meta property="og:url" content="{{ request.host_url.rstrip('/') ~ request.path }}">
     <meta property="og:image" content="{{ url_for('static', filename='share.png', v=asset_version, _external=True) }}">
@@ -25,7 +25,6 @@
     <header class="topbar">
         <a class="brand" href="{{ url_for('index') }}">
             <span class="brand-name">{{ event.name }}</span>
-            {% if event.server_id %}<span class="badge">{{ t("pf_kingdom") }} #{{ event.server_id }}</span>{% endif %}
         </a>
         <details class="lang">
             <summary aria-label="{{ t('language') }}">

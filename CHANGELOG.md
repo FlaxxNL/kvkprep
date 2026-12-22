@@ -4,23 +4,43 @@ All notable changes to this copy of the Kingdom Appointment Planner, newest firs
 
 ## Version 2.2 (December 2026)
 
-Three small extras. One new setting on the admin page and one new database column, added
-automatically at the first start; nothing else changes.
+Time slots are handed out by the app itself, plus three small extras. New settings on the admin page
+and one new database column, added automatically at the first start.
 
 ### Added
 
+- **Automatic assignment:** after every sign-up or change the time slots are handed out again, so a
+  player sees a slot right away instead of after an admin pressed "Assign appointments". The slot is
+  marked "Not final yet", with a line that the time can still change. When registration closes, by the
+  clock or by an admin, the slots are handed out one last time.
+- **Automatic confirmation:** when registration closes, all slots are confirmed. Nobody has to
+  remember it, and every player gets the "Add to calendar" button.
+- Both are switches under Settings ("Automatic") and both are on. A slot an admin confirmed always
+  stays where it is; a slot placed by hand without confirming it can move at the next sign-up. The
+  app has no timer: the first visit after the closing time does the work.
 - **Add to calendar:** on "My registration" a confirmed time slot gets an "Add to calendar" button. The
   phone opens its own calendar app and shows the slot in the player's time zone, with a reminder 15
   minutes before. The button appears once an admin has filled in "Date of Day 1" under Settings, and
   only for a confirmed slot: a tentative slot can still move, and a calendar would not follow.
-- **Link preview:** a link shared in Discord, WhatsApp and similar apps shows the event name, the
-  kingdom number, a short text with the closing time, and a picture.
+- **Dates of the next event:** the event starts on a Monday, every four weeks, so the app works out
+  the dates itself. "Start a new event" comes with the date of Day 1 and the closing time filled in,
+  and under Settings the button "Fill in the next event" does the same for the current event.
+  Registration closes one day before Day 1 at 00:00 UTC, the night from Saturday to Sunday. Both
+  dates can still be changed or cleared. If the game ever moves its calendar, set `EVENT_CYCLE_START`
+  (a date on which an event started) and `EVENT_CYCLE_DAYS` on the hosting service.
+- **Link preview:** a link shared in Discord, WhatsApp and similar apps shows the event name, a short
+  text with the closing time, and a picture.
 - **Steps slide in:** on the sign-up form the next step slides in from the side it comes from. Phones
   set to "reduce motion" show no movement.
 
 ### Changed
 
 - **Progress bar:** moves smoothly again; version 2.1 had switched that off.
+
+### Removed
+
+- **Kingdom number:** the field on the admin page and the label next to the event name are gone; this
+  copy serves one kingdom. A number that was filled in stays in the database but is not shown.
 
 ## Version 2.1 (December 2026)
 

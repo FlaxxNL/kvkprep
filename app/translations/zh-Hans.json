@@ -1,7 +1,6 @@
 {
   "language": "语言",
   "pf_heading": "报名表",
-  "pf_kingdom": "王国",
   "pf_your_info": "你的信息",
   "pf_player_id": "玩家ID（数字）",
   "pf_player_id_ph": "例如：12345678",
@@ -98,6 +97,7 @@
   "saved_thanks": "谢谢你，{name}。以下是我们收到的内容：",
   "my_pin_set": "这就是你在本次活动中的PIN码。请记住它：修改报名时需要用到。",
   "my_your_slot": "你的时段",
+  "my_tentative_note": "在确认之前，这个时间仍可能变动。",
   "my_add_calendar": "添加到日历",
   "my_no_slot_yet": "还没有给你分配时段。请稍后再来查看。",
   "my_days_off": "你报名的日期目前被暂时关闭了。这些日期的报名会保留。你仍然可以报名其他日期。",

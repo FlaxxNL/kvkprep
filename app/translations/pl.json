@@ -1,7 +1,6 @@
 {
   "language": "Język",
   "pf_heading": "Formularz zgłoszeniowy",
-  "pf_kingdom": "Królestwo",
   "pf_your_info": "Twoje dane",
   "pf_player_id": "ID gracza (liczbowe)",
   "pf_player_id_ph": "np. 12345678",
@@ -98,6 +97,7 @@
   "saved_thanks": "Dziękujemy, {name}. Oto, co otrzymaliśmy:",
   "my_pin_set": "To jest teraz twój PIN na to wydarzenie. Zapamiętaj go: będzie potrzebny do zmiany zgłoszenia.",
   "my_your_slot": "Twój termin",
+  "my_tentative_note": "Ten termin może się jeszcze zmienić, dopóki nie zostanie potwierdzony.",
   "my_add_calendar": "Dodaj do kalendarza",
   "my_no_slot_yet": "Nie masz jeszcze przydzielonego terminu. Sprawdź ponownie później.",
   "my_days_off": "Dni z twojego zgłoszenia są obecnie wyłączone. Twoje zgłoszenie na te dni zostaje zachowane. Nadal możesz zapisać się na pozostałe dni.",

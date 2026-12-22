@@ -1,7 +1,6 @@
 {
   "language": "Sprache",
   "pf_heading": "Anmeldeformular",
-  "pf_kingdom": "Königreich",
   "pf_your_info": "Deine Angaben",
   "pf_player_id": "Spieler-ID (numerisch)",
   "pf_player_id_ph": "z. B. 12345678",
@@ -98,6 +97,7 @@
   "saved_thanks": "Danke, {name}. Das haben wir erhalten:",
   "my_pin_set": "Das ist jetzt deine PIN für dieses Event. Merk sie dir: Du brauchst sie, um deine Anmeldung zu ändern.",
   "my_your_slot": "Dein Zeitfenster",
+  "my_tentative_note": "Diese Zeit kann sich noch ändern, bis sie bestätigt ist.",
   "my_add_calendar": "Zum Kalender hinzufügen",
   "my_no_slot_yet": "Noch kein Zeitfenster zugewiesen. Schau später noch einmal nach.",
   "my_days_off": "Die Tage, für die du dich angemeldet hast, sind im Moment deaktiviert. Deine Anmeldung für diese Tage bleibt erhalten. Für die anderen Tage kannst du dich weiterhin anmelden.",

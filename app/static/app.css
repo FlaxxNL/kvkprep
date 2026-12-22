@@ -581,6 +581,7 @@ html:not(.js) .js-only { display: none !important; }
 .assigned-state { color: var(--muted); font-size: var(--fs-sm); }
 .assigned-confirmed { border-color: rgba(52, 211, 153, 0.55); background: var(--ok-soft); }
 .assigned-confirmed .assigned-time, .assigned-confirmed .assigned-state { color: var(--ok); }
+.assigned-note { margin: 4px 0 0; color: var(--muted); font-size: var(--fs-sm); text-wrap: balance; }
 .assigned-calendar { display: inline-flex; align-items: center; gap: 8px; margin-top: 12px; border-color: rgba(52, 211, 153, 0.55); color: var(--text); text-decoration: none; }
 .assigned-calendar svg { flex: none; }
 

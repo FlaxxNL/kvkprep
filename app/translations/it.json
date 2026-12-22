@@ -1,7 +1,6 @@
 {
   "language": "Lingua",
   "pf_heading": "Modulo di iscrizione",
-  "pf_kingdom": "Regno",
   "pf_your_info": "I tuoi dati",
   "pf_player_id": "ID giocatore (numerico)",
   "pf_player_id_ph": "es. 12345678",
@@ -98,6 +97,7 @@
   "saved_thanks": "Grazie, {name}. Ecco cosa abbiamo ricevuto:",
   "my_pin_set": "Questo è ora il tuo PIN per questo evento. Ricordalo: ti servirà per modificare la tua iscrizione.",
   "my_your_slot": "La tua fascia oraria",
+  "my_tentative_note": "Questo orario può ancora cambiare finché non viene confermato.",
   "my_add_calendar": "Aggiungi al calendario",
   "my_no_slot_yet": "Nessuna fascia oraria assegnata per ora. Ricontrolla più tardi.",
   "my_days_off": "I giorni che hai scelto sono al momento disattivati. La tua iscrizione per quei giorni resta salvata. Puoi comunque iscriverti agli altri giorni.",

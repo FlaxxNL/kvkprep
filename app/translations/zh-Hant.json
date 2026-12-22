@@ -1,7 +1,6 @@
 {
   "language": "語言",
   "pf_heading": "報名表",
-  "pf_kingdom": "王國",
   "pf_your_info": "你的資料",
   "pf_player_id": "玩家ID（數字）",
   "pf_player_id_ph": "例如：12345678",
@@ -98,6 +97,7 @@
   "saved_thanks": "謝謝你，{name}。以下是我們收到的內容：",
   "my_pin_set": "這就是你在本次活動中的PIN碼。請記住它：修改報名時會用到。",
   "my_your_slot": "你的時段",
+  "my_tentative_note": "在確認之前，這個時間仍可能變動。",
   "my_add_calendar": "加入行事曆",
   "my_no_slot_yet": "還沒有幫你安排時段。請稍後再來查看。",
   "my_days_off": "你報名的日期目前暫時關閉了。這些日期的報名會保留。你仍然可以報名其他日期。",

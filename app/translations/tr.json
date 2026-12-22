@@ -1,7 +1,6 @@
 {
   "language": "Dil",
   "pf_heading": "Katılım Formu",
-  "pf_kingdom": "Krallık",
   "pf_your_info": "Bilgileriniz",
   "pf_player_id": "Oyuncu ID (Sayısal)",
   "pf_player_id_ph": "örn. 12345678",
@@ -98,6 +97,7 @@
   "saved_thanks": "Teşekkürler, {name}. Aldığımız bilgiler şunlar:",
   "my_pin_set": "Bu etkinlik için PIN'iniz artık bu. Unutmayın: kaydınızı değiştirmek için gerekecek.",
   "my_your_slot": "Zaman aralığınız",
+  "my_tentative_note": "Bu saat onaylanana kadar değişebilir.",
   "my_add_calendar": "Takvime ekle",
   "my_no_slot_yet": "Henüz zaman aralığı atanmadı. Daha sonra tekrar bakın.",
   "my_days_off": "Kayıt olduğunuz günler şu anda kapalı. Bu günlere ait kaydınız saklanıyor. Diğer günlere yine de kayıt olabilirsiniz.",
