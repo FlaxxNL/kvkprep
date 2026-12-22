@@ -28,7 +28,6 @@
 <header class="admin-top">
     <div class="admin-brand">
         <span>{{ event.name }}</span>
-        {% if event.server_id %}<span class="badge">Kingdom #{{ event.server_id }}</span>{% endif %}
         <span class="pill">Admin</span>
     </div>
     <div class="admin-session">
@@ -59,9 +58,9 @@
             <h2 class="card-title">Registration</h2>
             <div class="row">
                 {% if event.is_open %}
-                <span class="pill pill-ok">OPEN</span>
+                <span class="pill pill-ok">Open</span>
                 {% else %}
-                <span class="pill pill-danger">CLOSED</span>
+                <span class="pill pill-danger">Closed</span>
                 {% if event.switched_on %}<span class="muted small">(closing time has passed)</span>{% endif %}
                 {% endif %}
                 <span class="muted small">{{ player_count }} player{{ '' if player_count == 1 else 's' }} signed up</span>
@@ -76,10 +75,6 @@
                 <input class="input" type="text" id="set-event-name" name="event_name" value="{{ event.name }}" required maxlength="80">
             </div>
             <div class="field">
-                <label for="set-server-id">Kingdom number (optional)</label>
-                <input class="input" type="text" id="set-server-id" name="server_id" inputmode="numeric" pattern="\d*" value="{{ event.server_id or '' }}">
-            </div>
-            <div class="field">
                 <label for="set-registration">Registration</label>
                 <select class="input" id="set-registration" name="registration">
                     <option value="open" {% if event.switched_on %}selected{% endif %}>Open</option>
@@ -90,6 +85,17 @@
                 <label for="set-closes-at">Closes automatically at (UTC, optional)</label>
                 <input class="input" type="datetime-local" id="set-closes-at" name="closes_at" value="{{ event.closes_at or '' }}">
             </div>
+            <div class="field">
+                <label for="set-starts-on">Date of Day 1 (UTC, optional)</label>
+                <input class="input" type="date" id="set-starts-on" name="starts_on" value="{{ event.starts_on or '' }}">
+                <p class="hint">With a date, players get an "Add to calendar" button at a confirmed time slot.</p>
+            </div>
+            {% if event.starts_on != next_event.starts_on or (next_event.closes_at and event.closes_at != next_event.closes_at) %}
+            <div class="field wide">
+                <button type="submit" class="btn btn-tiny" formaction="{{ url_for('admin_next_dates') }}" formnovalidate>Fill in the next event</button>
+                <p class="hint">Day 1 on {{ next_event.starts_label }}{% if next_event.closes_label %}, registration closes {{ next_event.closes_label }} (the night from Saturday to Sunday){% endif %}. Saves these two dates only.</p>
+            </div>
+            {% endif %}
             <fieldset class="field wide">
                 <legend>Days players can sign up for</legend>
                 <input type="hidden" name="days_present" value="1">
@@ -99,6 +105,15 @@
                     {% endfor %}
                 </div>
                 <p class="hint">A day that is switched off disappears from the sign-up form, the schedule and this page. Its sign-ups are kept and return when you switch the day on again.</p>
+            </fieldset>
+            <fieldset class="field wide">
+                <legend>Automatic</legend>
+                <input type="hidden" name="auto_present" value="1">
+                <div class="checks">
+                    <label class="check"><input type="checkbox" name="auto_assign" value="1" {% if auto_assign %}checked{% endif %}>Assign time slots automatically</label>
+                    <label class="check"><input type="checkbox" name="auto_confirm" value="1" {% if auto_confirm %}checked{% endif %}>Confirm all time slots when registration closes</label>
+                </div>
+                <p class="hint">Assign automatically: after every sign-up or change the time slots are handed out again, and one last time when registration closes. Players see their slot as "Not final yet" until it is confirmed. A slot you confirmed stays where it is; a slot you placed by hand without confirming it can move again. Confirm when registration closes: all slots become final, and players get the "Add to calendar" button.</p>
             </fieldset>
             <div class="wide row">
                 <button type="submit" class="btn btn-primary">Save settings</button>
@@ -208,6 +223,15 @@
                             <option value="49" {% if event.slot_count == 49 %}selected{% endif %}>49 (23:45, 00:15, ...)</option>
                         </select>
                     </div>
+                    <div class="field">
+                        <label for="new-starts-on">Date of Day 1 (UTC, optional)</label>
+                        <input class="input" type="date" id="new-starts-on" name="starts_on" value="{{ next_event.starts_on }}">
+                    </div>
+                    <div class="field">
+                        <label for="new-closes-at">Closes automatically at (UTC, optional)</label>
+                        <input class="input" type="datetime-local" id="new-closes-at" name="closes_at" value="{{ next_event.closes_at or '' }}">
+                    </div>
+                    <p class="hint wide">Filled in with the next event: it starts on a Monday, every four weeks, and registration closes the night from Saturday to Sunday. Change or clear a date if it does not fit.</p>
                     <div class="field wide">
                         <label class="check"><input type="checkbox" name="open_now" value="1" checked>Open registration right away</label>
                     </div>
@@ -281,7 +305,7 @@
             <details class="fold" id="fold-vip">
                 <summary>VIP players ({{ vip_list|length }})</summary>
                 <div class="fold-body">
-                    <p class="hint">VIP players are first in line when you press "Assign appointments", before everyone else. Among the VIPs, and among everyone else, the highest score goes first. The label belongs to the player: it stays for later events until you remove it. Players do not see it.</p>
+                    <p class="hint">VIP players are first in line when the time slots are handed out, before everyone else. Among the VIPs, and among everyone else, the highest score goes first. The label belongs to the player: it stays for later events until you remove it. Players do not see it.</p>
                     {% if vip_list %}
                     <div class="list">
                         {% for vip in vip_list %}

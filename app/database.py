@@ -69,6 +69,8 @@ def init_db():
     for column, ddl in (
         ("is_open", "ALTER TABLE events ADD COLUMN is_open INTEGER DEFAULT 1"),
         ("closes_at", "ALTER TABLE events ADD COLUMN closes_at TEXT DEFAULT NULL"),
+        # Date of Day 1 (UTC "YYYY-MM-DD"); gives the time slots a calendar date
+        ("starts_on", "ALTER TABLE events ADD COLUMN starts_on TEXT DEFAULT NULL"),
     ):
         if column not in columns:
             try:

@@ -54,6 +54,13 @@
         <div class="assigned-label">{{ t("my_your_slot") }}</div>
         <div class="assigned-time">{{ time_range(item.assignment.start, item.assignment.end) }}</div>
         <div class="assigned-state">{{ t("sched_confirmed") if item.assignment.confirmed else t("sched_tentative") }}</div>
+        {% if not item.assignment.confirmed %}<p class="assigned-note">{{ t("my_tentative_note") }}</p>{% endif %}
+        {% if item.assignment.calendar %}
+        <a class="btn btn-ghost assigned-calendar" href="{{ url_for('my_calendar', day=item.day) }}">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4M12 13v4M10 15h4"/></svg>
+            <span>{{ t("my_add_calendar") }}</span>
+        </a>
+        {% endif %}
     </div>
     {% else %}
     <p class="hint">{{ t("my_no_slot_yet") }}</p>

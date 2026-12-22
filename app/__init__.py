@@ -18,6 +18,7 @@ from flask_babel import Babel
 from flask import (
     Flask,
     Response,
+    abort,
     flash,
     jsonify,
     redirect,
@@ -34,7 +35,7 @@ from werkzeug.utils import secure_filename
 
 from config import Config
 
-from . import admins, database, logic, pins, player_lookup, ratelimit, translations
+from . import admins, calendar_file, database, event_cycle, logic, pins, player_lookup, ratelimit, translations
 from .logic import (
     format_minutes,
     get_ordered_active_days,
@@ -175,6 +176,23 @@ def create_app():
         except (TypeError, ValueError):
             return None
 
+    def parse_starts_on(value):
+        """The date of Day 1 is stored as UTC text 'YYYY-MM-DD'."""
+        try:
+            return datetime.strptime(str(value)[:10], "%Y-%m-%d").date()
+        except (TypeError, ValueError):
+            return None
+
+    def next_event_dates():
+        """Suggested dates for the next event, as the text the form fields use."""
+        starts_on, closes_at = event_cycle.next_dates(utcnow())
+        return {
+            "starts_on": starts_on.isoformat(),
+            "closes_at": closes_at.strftime("%Y-%m-%dT%H:%M") if closes_at else None,
+            "starts_label": f"{starts_on:%A} {starts_on.day} {starts_on:%B %Y}",
+            "closes_label": f"{closes_at:%A} {closes_at.day} {closes_at:%B} at {closes_at:%H:%M} UTC" if closes_at else None,
+        }
+
     def get_active_event(db):
         db.row_factory = sqlite3.Row
         uid = database.get_setting(db, "active_event_uid")
@@ -193,18 +211,106 @@ def create_app():
         closes = parse_closes_at(event["closes_at"]) if event["closes_at"] else None
         return closes is None or utcnow() < closes
 
+    # ---- Automatic assignment ----------------------------------------
+    # Two switches on the admin page, both on unless an admin switched them
+    # off: hand out the slots again after every sign-up, and confirm all
+    # slots once registration is closed.
+
+    def auto_setting(db, key):
+        return database.get_setting(db, key, "1") != "0"
+
+    def auto_assign(db, event_uid, reason):
+        """Hand out the slots again if that switch is on. Confirmed slots stay.
+        A failure here must never get in the way of a sign-up."""
+        if not auto_setting(db, "auto_assign"):
+            return False
+        try:
+            logic.run_distribution_algorithm(event_uid)
+        except Exception as error:  # noqa: BLE001
+            db.rollback()
+            app.audit_logger.error(f"AUTO: Automatic assignment failed ({reason}): {error}")
+            return False
+        app.audit_logger.info(f"AUTO: Slots assigned in event {event_uid} ({reason})")
+        return True
+
+    def confirm_all(db, event_uid):
+        """Confirm every assigned slot of the event; returns how many were tentative."""
+        cursor = db.execute(
+            "UPDATE assignments SET is_locked = 1 WHERE event_uid = ? AND is_locked = 0",
+            (event_uid,),
+        )
+        db.execute(
+            "UPDATE submissions SET status = 'Locked' WHERE event_uid = ? AND EXISTS ("
+            "SELECT 1 FROM assignments a WHERE a.event_uid = submissions.event_uid "
+            "AND a.day_type = submissions.day_type AND a.player_id = submissions.player_id)",
+            (event_uid,),
+        )
+        db.commit()
+        return cursor.rowcount
+
+    def closed_marker(event_uid):
+        return f"closed_done:{event_uid}"
+
+    @app.before_request
+    def finish_closed_registration():
+        """Once after registration closes (by the clock or by an admin): assign
+        one last time and confirm all slots, as far as the switches say so.
+        There is no timer in the app, so the first visit after closing does it."""
+        if request.endpoint in (None, "static"):
+            return None
+        db = database.get_db()
+        event = get_active_event(db)
+        event_uid = event["uid"]
+        key = closed_marker(event_uid)
+        done = database.get_setting(db, key)
+        if registration_open(event):
+            if done:
+                # Opened again: the next closing counts as a new one
+                db.execute("DELETE FROM settings WHERE key = ?", (key,))
+                db.commit()
+            return None
+        if done:
+            return None
+        # Only one of several workers gets to do it
+        cursor = db.execute(
+            "INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)",
+            (key, utcnow().strftime("%Y-%m-%dT%H:%M")),
+        )
+        db.commit()
+        if cursor.rowcount != 1:
+            return None
+        try:
+            assigned = auto_assign(db, event_uid, "registration closed")
+            confirmed = None
+            if auto_setting(db, "auto_confirm"):
+                confirmed = confirm_all(db, event_uid)
+                app.audit_logger.info(
+                    f"AUTO: Registration closed, {confirmed} slot(s) confirmed in event {event_uid}"
+                )
+            if not assigned and confirmed is None:
+                app.audit_logger.info(
+                    f"AUTO: Registration closed in event {event_uid}; nothing to do, both switches are off"
+                )
+        except Exception as error:  # noqa: BLE001
+            db.rollback()
+            db.execute("DELETE FROM settings WHERE key = ?", (key,))
+            db.commit()
+            app.audit_logger.error(f"AUTO: Finishing the closed registration failed: {error}")
+        return None
+
     def event_view(event):
         """The event as a plain dict for the templates."""
         closes = parse_closes_at(event["closes_at"]) if event["closes_at"] else None
+        starts_on = parse_starts_on(event["starts_on"]) if event["starts_on"] else None
         return {
             "uid": event["uid"],
             "name": event["name"],
             "active_days": json.loads(event["active_days"]),
-            "server_id": event["server_id"],
             "slot_count": event["slot_count"] or 49,
             "switched_on": event["is_open"] != 0,
             "is_open": registration_open(event),
             "closes_at": closes.strftime("%Y-%m-%dT%H:%M") if closes else None,
+            "starts_on": starts_on.isoformat() if starts_on else None,
         }
 
     # ------------------------------------------------------------------
@@ -364,6 +470,18 @@ def create_app():
 
         return redirect(url_for("index"))
 
+    def share_description(event):
+        """One or two sentences for the preview of a shared link."""
+        text = translate("meta_description")
+        if not isinstance(event, dict):
+            return text
+        if not event.get("is_open"):
+            return f'{text} {translate("closed_title")}'
+        if event.get("closes_at"):
+            when = str(event["closes_at"]).replace("T", " ")
+            return f'{text} {translate("reg_closes")}: {when} UTC'
+        return text
+
     @app.context_processor
     def inject_language_data():
         return {
@@ -376,6 +494,7 @@ def create_app():
             },
             "t": translate,
             "t_html": translate_html,
+            "share_description": share_description,
             "tz_note_html": tz_note_html,
         }
 
@@ -691,6 +810,7 @@ def create_app():
         config = json.loads(event["active_days"])
         slot_count = event["slot_count"] or 49
         starts = slot_start_minutes(slot_count)
+        starts_on = parse_starts_on(event["starts_on"]) if event["starts_on"] else None
         rows = {row["day_type"]: row for row in player_submissions(db, event_uid, player_id)}
         assigned = {
             row["day_type"]: row
@@ -729,6 +849,9 @@ def create_app():
                     "start": starts[a["slot_index"]],
                     "end": starts[a["slot_index"]] + 30,
                     "confirmed": bool(a["is_locked"]),
+                    # Only a confirmed slot goes into a calendar: a tentative
+                    # one can still move, and the calendar would not follow
+                    "calendar": bool(a["is_locked"]) and starts_on is not None,
                 }
             days.append(
                 {
@@ -1108,6 +1231,7 @@ def create_app():
             f"SUBMISSION: Player {player_name} ({player_id}) "
             f"{'changed' if existing else 'registered'} {', '.join(chosen)} in event {event_uid}"
         )
+        auto_assign(db, event_uid, f"player {player_id} {'changed' if existing else 'registered'}")
         remember_player(event_uid, player_id, get_pin_row(db, event_uid, player_id))
         session["saved"] = "changed" if existing else "new"
         session.pop("last_submission", None)
@@ -1134,6 +1258,48 @@ def create_app():
             error=None,
             login_player_id="",
         )
+
+    @app.route("/my/calendar/<day>.ics")
+    def my_calendar(day):
+        """The player's confirmed time slot of one day as a calendar file."""
+        db = database.get_db()
+        event = get_active_event(db)
+        player_id = remembered_player(db, event["uid"])
+        if not player_id:
+            return redirect(url_for("my_registration"))
+        registration = registration_view(db, event, player_id)
+        item = next(
+            (d for d in (registration or {}).get("days", []) if d["day"] == day), None
+        )
+        starts_on = parse_starts_on(event["starts_on"]) if event["starts_on"] else None
+        if item is None or not item["assignment"] or not item["assignment"]["calendar"] or starts_on is None:
+            abort(404)
+        config = json.loads(event["active_days"])
+        start, end = calendar_file.slot_times(
+            starts_on, day_number(day, config), item["assignment"]["start"]
+        )
+        my_url = url_for("my_registration", _external=True)
+        summary = f'{event["name"]}: {day_title(day, config)}'
+        # No Player ID in the text: a phone takes the digits for a phone number
+        description = (
+            f'{translate("my_your_slot")}: {start:%H:%M}–{end:%H:%M} UTC\n'
+            f'{registration["player_name"]}\n{my_url}'
+        )
+        host = re.sub(r"[^A-Za-z0-9.-]", "", request.host.split(":")[0]) or "kvkprep"
+        content = calendar_file.build(
+            uid=f'{event["uid"]}-{day}-{player_id}@{host}',
+            start=start,
+            end=end,
+            summary=summary,
+            description=description,
+            url=my_url,
+            now=utcnow(),
+        )
+        response = Response(content, mimetype="text/calendar")
+        # "inline": an iPhone then offers "Add to Calendar" right away
+        response.headers["Content-Disposition"] = f'inline; filename="kvk-day-{day_number(day, config)}.ics"'
+        response.headers["Cache-Control"] = "no-store"
+        return response
 
     @app.route("/my/login", methods=["POST"])
     def my_login():
@@ -1438,11 +1604,6 @@ def create_app():
             flash("The event name cannot be empty.", "error")
             return redirect(url_for("admin_dashboard"))
 
-        server_id = None
-        raw_server_id = request.form.get("server_id", "").strip()
-        if raw_server_id.isdigit() and int(raw_server_id) > 0:
-            server_id = int(raw_server_id)
-
         is_open = 1 if request.form.get("registration") == "open" else 0
 
         closes_at = None
@@ -1459,6 +1620,16 @@ def create_app():
                 )
                 return redirect(url_for("admin_dashboard"))
             closes_at = parsed.strftime("%Y-%m-%dT%H:%M")
+
+        # Date of Day 1: with it, a confirmed time slot can go into a calendar
+        starts_on = None
+        raw_starts = request.form.get("starts_on", "").strip()
+        if raw_starts:
+            parsed_date = parse_starts_on(raw_starts)
+            if parsed_date is None:
+                flash("The date of Day 1 is not a valid date.", "error")
+                return redirect(url_for("admin_dashboard"))
+            starts_on = parsed_date.isoformat()
 
         # Which days players can sign up for. Sign-ups of a day that is switched
         # off are kept and come back when the day is switched on again.
@@ -1481,13 +1652,27 @@ def create_app():
             active_days.setdefault("research_day", 2)
 
         db.execute(
-            "UPDATE events SET name = ?, server_id = ?, is_open = ?, closes_at = ?, active_days = ? WHERE uid = ?",
-            (name, server_id, is_open, closes_at, json.dumps(active_days), event_uid),
+            "UPDATE events SET name = ?, is_open = ?, closes_at = ?, starts_on = ?, active_days = ? WHERE uid = ?",
+            (name, is_open, closes_at, starts_on, json.dumps(active_days), event_uid),
         )
+        # The two switches for automatic assignment. A change counts from the
+        # next closing, or right away when registration is closed already.
+        if request.form.get("auto_present") == "1":
+            changed = False
+            for key in ("auto_assign", "auto_confirm"):
+                value = "1" if request.form.get(key) == "1" else "0"
+                if value != ("1" if auto_setting(db, key) else "0"):
+                    changed = True
+                database.set_setting(db, key, value)
+            if changed:
+                db.execute("DELETE FROM settings WHERE key = ?", (closed_marker(event_uid),))
         db.commit()
         app.audit_logger.info(
             f"ADMIN: Settings saved for event {event_uid}: name={name!r}, "
             f"registration={'open' if is_open else 'closed'}, closes_at={closes_at}, "
+            f"starts_on={starts_on}, "
+            f"auto_assign={'on' if auto_setting(db, 'auto_assign') else 'off'}, "
+            f"auto_confirm={'on' if auto_setting(db, 'auto_confirm') else 'off'}, "
             f"days={','.join(get_ordered_active_days(active_days))}"
         )
         flash("Settings saved.", "success")
@@ -1523,6 +1708,37 @@ def create_app():
             flash(f"Player {player_id} has no PIN in this event, so there was nothing to reset.", "error")
         return redirect(url_for("admin_dashboard"))
 
+    @app.route("/admin/next_dates", methods=["POST"])
+    @admin_required
+    def admin_next_dates(event_uid):
+        """Fill in the date of Day 1 and the closing time of the next event."""
+        db = database.get_db()
+        dates = next_event_dates()
+        if dates["closes_at"]:
+            db.execute(
+                "UPDATE events SET starts_on = ?, closes_at = ? WHERE uid = ?",
+                (dates["starts_on"], dates["closes_at"], event_uid),
+            )
+        else:
+            db.execute("UPDATE events SET starts_on = ? WHERE uid = ?", (dates["starts_on"], event_uid))
+        db.commit()
+        app.audit_logger.info(
+            f"ADMIN: Dates of the next event filled in for event {event_uid}: "
+            f"starts_on={dates['starts_on']}, closes_at={dates['closes_at'] or 'unchanged'}"
+        )
+        if dates["closes_at"]:
+            flash(
+                f"Day 1 is {dates['starts_label']}. Registration closes {dates['closes_label']}.",
+                "success",
+            )
+        else:
+            flash(
+                f"Day 1 is {dates['starts_label']}. The closing time was left as it is: "
+                "the night before the last day has already passed.",
+                "success",
+            )
+        return redirect(url_for("admin_dashboard"))
+
     @app.route("/admin/new_event", methods=["POST"])
     @admin_required
     def admin_new_event(event_uid):
@@ -1540,10 +1756,26 @@ def create_app():
             server_id=previous["server_id"] if previous else None,
             is_open=is_open,
         )
+        # Dates: the form comes filled in with the next event; an admin can
+        # change or clear them. A value that is not valid is left out.
+        starts = parse_starts_on(request.form.get("starts_on", "").strip())
+        closes = parse_closes_at(request.form.get("closes_at", "").strip())
+        if closes is not None and closes <= utcnow():
+            closes = None
+        db.execute(
+            "UPDATE events SET starts_on = ?, closes_at = ? WHERE uid = ?",
+            (
+                starts.isoformat() if starts else None,
+                closes.strftime("%Y-%m-%dT%H:%M") if closes else None,
+                new_uid,
+            ),
+        )
         database.set_setting(db, "active_event_uid", new_uid)
         db.commit()
         app.audit_logger.info(
-            f"ADMIN: New event {new_uid} ({name!r}) started; previous event {event_uid} kept"
+            f"ADMIN: New event {new_uid} ({name!r}) started; previous event {event_uid} kept; "
+            f"starts_on={starts.isoformat() if starts else None}, "
+            f"closes_at={closes.strftime('%Y-%m-%dT%H:%M') if closes else None}"
         )
         flash(
             f'New event "{name}" started with an empty sign-up list. '
@@ -1871,6 +2103,9 @@ def create_app():
         return render_template(
             "admin_dashboard.html",
             event=event_dict,
+            auto_assign=auto_setting(db, "auto_assign"),
+            auto_confirm=auto_setting(db, "auto_confirm"),
+            next_event=next_event_dates(),
             active_days=active_days,
             submissions_by_day=submissions_by_day,
             assignments=rich_assignments,
@@ -2292,6 +2527,8 @@ def create_app():
         app.audit_logger.info(
             f"ADMIN: Imported {len(data)} submissions for {len(unique_players)} players in event {event_uid}"
         )
+        if registration_open(event):
+            auto_assign(db, event_uid, "sign-ups imported")
         flash(
             f"Successfully imported {len(data)} submissions for {len(unique_players)} players.",
             "success",

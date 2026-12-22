@@ -21,12 +21,15 @@ event.
 | **Favorite times** | Out of the times they can be online, players may mark up to three favorites per day. The planner gives them a favorite when one is still free. |
 | **Player lookup** | With a MightPulse API key the player's name, avatar and alliance are filled in from the Player ID. |
 | **Four prep days** | Construction (Day 1), Research (Day 2), Troop Training (Day 4) and Construction + Research combined (Day 5). Admins switch each day on or off. |
-| **Automatic assignment** | One click hands out the slots, giving priority to the players who contribute the most points. |
+| **Automatic assignment** | The slots are handed out after every sign-up, giving priority to the players who contribute the most points, and confirmed when sign-up closes. Both can be switched off; one click then does the same by hand. |
 | **VIP players** | Admins can give a player a VIP label. VIPs are first in line when slots are handed out. |
 | **Manual control** | Lock an assignment, move a player to a slot by hand, or remove an entry. |
 | **Schedule** | A public, read-only schedule, in UTC or in the visitor's own time zone. Admins copy it as plain text for the alliance chat or Discord. |
 | **A login per admin** | The main account adds other admins, so the audit log shows who did what. |
 | **Open, close, closing time** | Admins open or close sign-up, or set a closing time that players see with a countdown. |
+| **Dates filled in** | The event starts on a Monday, every four weeks. The planner fills in the date of Day 1 and a closing time in the night from Saturday to Sunday (00:00 UTC); an admin can change both. |
+| **Add to calendar** | With the date of Day 1 set, a player adds a confirmed time slot to the calendar of their phone, in their own time zone, with a reminder 15 minutes before. |
+| **Link preview** | A shared link shows the event name, a short text and a picture in chat apps such as Discord and WhatsApp. |
 | **15 languages** | English, Türkçe, Русский, Українська, Español, Français, Deutsch, Polski, Italiano, Português, Nederlands, العربية (right to left), 简体中文, 繁體中文 and 한국어. A first-time visitor gets the language of their phone when the app has it, otherwise English. The admin pages are English only. |
 
 ---
@@ -48,13 +51,15 @@ event.
    username empty). Other admins use the username and password they were given; see "Admin accounts"
    below.
 2. **Prepare the event.** Under the settings, choose the days players can sign up for, open sign-up and,
-   if you like, set a closing time (UTC).
+   press "Fill in the next event" for the date of Day 1 and the closing time (UTC), or type your own.
 3. **Share the link** to the site with your kingdom. Players sign up at `/` and can change their
    registration at `/my` until sign-up closes.
-4. **Assign.** On each day's tab, the grid shows how many players can make each slot (bluer = more).
-   Click **Assign appointments** to let the planner fill the slots. Tap a slot to see who can make it,
-   who marked it as a favorite, and to assign it by hand. **Lock** the slots you are happy with; locked
-   slots are never moved by a later run.
+4. **Assign.** The planner fills the slots by itself after every sign-up, and confirms them all when
+   sign-up closes (both are switches under Settings, "Automatic"). On each day's tab, the grid shows
+   how many players can make each slot (bluer = more). Tap a slot to see who can make it, who marked
+   it as a favorite, and to assign it by hand. **Lock** the slots you are happy with; locked slots are
+   never moved by a later run. With the switches off, click **Assign appointments** to fill the slots
+   yourself.
 5. **Publish.** Everyone can follow the result at `/schedule`. Locked slots show as "Confirmed", the
    others as "Not final yet". **Copy schedule as text** puts the whole schedule on your clipboard, ready
    to paste into the alliance chat or Discord; **Export CSV** gives you the locked slots per day.
@@ -76,7 +81,7 @@ event.
 ### VIP players
 
 Press **VIP** next to a player in the sign-up list, or add a Player ID under "VIP players". VIPs are
-first in line when you press "Assign appointments". The label belongs to the player, not to one event:
+first in line when the slots are handed out. The label belongs to the player, not to one event:
 it stays for the next events until you remove it. Players do not see who is a VIP.
 
 **A player forgot the PIN?** Use "Reset a player's PIN" on the admin page. The player then chooses a new
@@ -143,6 +148,8 @@ Open `http://localhost:12348`; the admin page is at `http://localhost:12348/admi
 | :--- | :--- |
 | `SECRET_KEY` | Long random text that signs sessions and protects the PINs. Required when hosted. **Do not change it later**: all PINs and logins would stop working. |
 | `ADMIN_PASSWORD` | The password of the main admin account `admin` at `/admin`. Required when hosted. |
+| `EVENT_CYCLE_START` | Optional. A date on which an event started, `YYYY-MM-DD`. Default `2026-12-28`. Used to fill in the dates of the next event. |
+| `EVENT_CYCLE_DAYS` | Optional. Days between two events. Default `28`. |
 | `MIGHTPULSE_API_KEY` | Optional. Enables the player lookup (https://api.mightpulse.com). |
 | `ADMIN_SESSION_HOURS` | Optional. How long an admin stays logged in and a phone remembers a player. Default 168 (7 days). |
 | `ENABLE_SCREENSHOT_UPLOAD` | Optional. `true` lets players add a backpack screenshot for verification. |
