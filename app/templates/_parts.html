@@ -26,8 +26,9 @@
 
 {% macro closing_banner(event, server_now_ms) %}
 {% if event.closes_at %}
-<div id="closing-banner" class="closing" data-closes-at="{{ event.closes_at }}" data-server-now="{{ server_now_ms }}">
-    <div><span class="closing-label">{{ t("reg_closes") }}:</span> {{ utc_time(event.closes_at) }}
+{# With a closing time per day this is the day that closes next #}
+<div id="closing-banner" class="closing" data-closes-at="{{ event.closes_at }}" data-server-now="{{ server_now_ms }}"{% if event.closes_day %} data-per-day="1"{% endif %}>
+    <div><span class="closing-label">{% if event.closes_day %}{{ day_title(event.closes_day, event.active_days) }} · {% endif %}{{ t("reg_closes") }}:</span> {{ utc_time(event.closes_at) }}
         <span id="closing-local" class="muted nowrap"></span></div>
     <div id="closing-countdown" class="closing-countdown"></div>
 </div>
@@ -48,6 +49,8 @@
 {% for item in registration.days %}
 <section class="card">
     <h2 class="card-title">{{ day_title(item.day, config) }}</h2>
+    {% if item.closes_at %}<p class="hint day-closing">{{ t("reg_closes") }}: {{ utc_time(item.closes_at) }}</p>
+    {% elif item.closed %}<p class="hint day-closing">{{ t("closed_title") }}</p>{% endif %}
 
     {% if item.assignment %}
     <div class="assigned {% if item.assignment.confirmed %}assigned-confirmed{% endif %}">

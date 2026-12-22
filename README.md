@@ -26,7 +26,7 @@ event.
 | **Manual control** | Lock an assignment, move a player to a slot by hand, or remove an entry. |
 | **Schedule** | A public, read-only schedule, in UTC or in the visitor's own time zone. Admins copy it as plain text for the alliance chat or Discord. |
 | **A login per admin** | The main account adds other admins, so the audit log shows who did what. |
-| **Open, close, closing time** | Admins open or close sign-up, or set a closing time that players see with a countdown. |
+| **Open, close, closing time** | Admins open or close sign-up, or set a closing time that players see with a countdown: one closing time for all days, or each day a number of hours before its own reset (00:00 UTC). |
 | **Dates filled in** | The event starts on a Monday, every four weeks. The planner fills in the date of Day 1 and a closing time in the night from Saturday to Sunday (00:00 UTC); an admin can change both. |
 | **Add to calendar** | With the date of Day 1 set, a player adds a confirmed time slot to the calendar of their phone, in their own time zone, with a reminder 15 minutes before. |
 | **Link preview** | A shared link shows the event name, a short text and a picture in chat apps such as Discord and WhatsApp. |
@@ -52,6 +52,8 @@ event.
    below.
 2. **Prepare the event.** Under the settings, choose the days players can sign up for, open sign-up and,
    press "Fill in the next event" for the date of Day 1 and the closing time (UTC), or type your own.
+   Under "Closing time" you choose between one closing time for all days and a closing time per day,
+   a number of hours before the reset of each day.
 3. **Share the link** to the site with your kingdom. Players sign up at `/` and can change their
    registration at `/my` until sign-up closes.
 4. **Assign.** The planner fills the slots by itself after every sign-up, and confirms them all when

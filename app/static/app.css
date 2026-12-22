@@ -389,6 +389,10 @@ html:not(.js) .js-only { display: none !important; }
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231b1400' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E");
 }
 .daycard-input:focus-visible + .daycard-body { outline: 3px solid var(--gold); outline-offset: 2px; }
+/* A closing time per day: when this day closes, under its name */
+.daycard-sub { display: block; margin-top: 2px; color: var(--muted); font-size: var(--fs-sm); font-weight: 400; }
+.day-closed { margin-top: 8px; }
+.card-title + .day-closing { margin-top: -4px; margin-bottom: 12px; }
 
 /* ---------- Time zone switch ---------- */
 .tz { margin: 12px 0; }

@@ -160,12 +160,22 @@
         var serverNow = Number(banner.getAttribute('data-server-now'));
         var clockOffset = serverNow > 0 ? serverNow - Date.now() : 0;
         var timer = null;
+        // A closing time per day: when one day closes the form stays open for
+        // the other days, so a form somebody is filling in is not reloaded
+        var perDay = banner.getAttribute('data-per-day') === '1';
+        var touched = false;
+        var signup = $('#signup');
+        if (perDay && signup) {
+            signup.addEventListener('input', function () { touched = true; });
+            signup.addEventListener('change', function () { touched = true; });
+        }
 
         function tick() {
             var seconds = Math.floor((closes.getTime() - (Date.now() + clockOffset)) / 1000);
             if (seconds <= 0) {
                 countdown.textContent = text('countdown', { time: '0' + text('unit_m') });
                 if (timer) clearInterval(timer);
+                if (perDay && touched) return;
                 // Reload once to show the "closed" page (never in a loop)
                 var key = 'closing-reload-' + banner.getAttribute('data-closes-at');
                 try {
