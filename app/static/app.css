@@ -93,6 +93,8 @@ body {
     line-height: 1.5;
     -webkit-font-smoothing: antialiased;
     overflow-wrap: anywhere;
+    /* "clip", not "hidden": the sticky action bar keeps working */
+    overflow-x: clip;
 }
 
 h1, h2, h3, p, ul, dl, dd, fieldset, legend { margin: 0; padding: 0; }
@@ -521,11 +523,12 @@ html:not(.js) .js-only { display: none !important; }
 .wizard .step.is-current { display: block; }
 
 /* A step slides in from the side it comes from: forward from the end of the
-   line, back from the start. 12px stays inside the page padding. */
-@keyframes step-from-end { from { opacity: 0; transform: translateX(12px); } }
-@keyframes step-from-start { from { opacity: 0; transform: translateX(-12px); } }
-.wizard .step.step-forward { animation: step-from-end 0.2s ease-out; }
-.wizard .step.step-back { animation: step-from-start 0.2s ease-out; }
+   line, back from the start. The page clips sideways (see body), so the 24px
+   never makes it scroll sideways. */
+@keyframes step-from-end { from { opacity: 0; transform: translateX(24px); } }
+@keyframes step-from-start { from { opacity: 0; transform: translateX(-24px); } }
+.wizard .step.step-forward { animation: step-from-end 0.32s cubic-bezier(0.22, 1, 0.36, 1); }
+.wizard .step.step-back { animation: step-from-start 0.32s cubic-bezier(0.22, 1, 0.36, 1); }
 [dir="rtl"] .wizard .step.step-forward { animation-name: step-from-start; }
 [dir="rtl"] .wizard .step.step-back { animation-name: step-from-end; }
 

@@ -1280,9 +1280,10 @@ def create_app():
         )
         my_url = url_for("my_registration", _external=True)
         summary = f'{event["name"]}: {day_title(day, config)}'
+        # No Player ID in the text: a phone takes the digits for a phone number
         description = (
             f'{translate("my_your_slot")}: {start:%H:%M}–{end:%H:%M} UTC\n'
-            f'{registration["player_name"]} ({registration["player_id"]})\n{my_url}'
+            f'{registration["player_name"]}\n{my_url}'
         )
         host = re.sub(r"[^A-Za-z0-9.-]", "", request.host.split(":")[0]) or "kvkprep"
         content = calendar_file.build(
