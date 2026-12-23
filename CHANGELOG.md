@@ -2,6 +2,20 @@
 
 All notable changes to this copy of the Kingdom Appointment Planner, newest first.
 
+## Version 2.5 (December 2026)
+
+A game on the Lola page. The planner itself is unchanged; no database changes.
+
+### Added
+
+- **Lola's laser cows:** the page at `/lola` is now a small game. Lola shoots laser cows from her
+  eyes at the spot you tap or click, and a balloon that is hit bursts into candy fireworks. A round
+  takes 45 seconds; balloons come faster towards the end. Small balloons are worth 3 points, gold
+  ones 5. The best score is kept on the phone itself.
+- It works with a finger, a mouse or the keyboard (Space shoots at the balloon closest to Lola), and
+  shows fewer flying bits when the phone asks for less motion. Without JavaScript the page shows
+  Lola as before.
+
 ## Version 2.4 (December 2026)
 
 The schedule in Discord. Nothing changes until the new variable is set; no database changes.

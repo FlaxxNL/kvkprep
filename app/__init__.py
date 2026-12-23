@@ -688,7 +688,7 @@ def create_app():
     # Added to the links of the stylesheet and script: changes whenever one of
     # them changes, so phones never keep using an old copy.
     _asset_hash = hashlib.sha256()
-    for _asset in ("app.css", "app.js", "admin.css", "admin.js"):
+    for _asset in ("app.css", "app.js", "admin.css", "admin.js", "lola.js"):
         try:
             with open(os.path.join(app.static_folder, _asset), "rb") as _handle:
                 _asset_hash.update(_handle.read())
