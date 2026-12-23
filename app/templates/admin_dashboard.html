@@ -322,6 +322,12 @@
             </div>
             <div class="row">
                 <button type="button" class="btn btn-small btn-primary" data-copy-text="{{ schedule_text_all }}" {% if not schedule_text_all %}disabled{% endif %}>Copy schedule as text</button>
+                {% if discord.ready %}
+                <form action="{{ url_for('admin_discord_post') }}" method="POST" data-no-ajax>
+                    {{ csrf() }}
+                    <button type="submit" class="btn btn-small" {% if not schedule_text_all %}disabled{% endif %}>Post schedule to Discord</button>
+                </form>
+                {% endif %}
                 {% if player_lookup_enabled() %}
                 <form action="{{ url_for('refresh_players') }}" method="POST" data-no-ajax
                       data-confirm="Refresh names and avatars of all players from MightPulse?">
@@ -337,6 +343,13 @@
                 </form>
             </div>
             <p class="hint">"Copy schedule as text" copies every assigned slot of all days, ready to paste into the alliance chat or Discord. Slots that are not locked yet are marked "(not final yet)".</p>
+            {% if discord.invalid %}
+            <p class="notice notice-error" id="discord-status">DISCORD_WEBHOOK_URL is not the address of a Discord webhook, so nothing is posted in Discord. It starts with https://discord.com/api/webhooks/.</p>
+            {% elif discord.ready %}
+            <p class="hint" id="discord-status">Discord: the schedule of a day is posted in your channel when {{ 'that day closes' if discord.per_day else 'registration closes' }}, one message per day. When you change a time slot afterwards, the message is updated. "Post schedule to Discord" does both right away. {% if discord.posted %}In Discord now: {{ discord.posted|join(', ') }}.{% else %}Nothing is in Discord yet for this event.{% endif %}</p>
+            {% else %}
+            <p class="hint" id="discord-status">Discord: to have the schedule posted in a channel by itself, add the variable DISCORD_WEBHOOK_URL on the hosting (see the README).</p>
+            {% endif %}
 
             <details class="fold" id="fold-vip">
                 <summary>VIP players ({{ vip_list|length }})</summary>

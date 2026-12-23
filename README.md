@@ -29,6 +29,7 @@ event.
 | **Open, close, closing time** | Admins open or close sign-up, or set a closing time that players see with a countdown: one closing time for all days, or each day a number of hours before its own reset (00:00 UTC). |
 | **Dates filled in** | The event starts on a Monday, every four weeks. The planner fills in the date of Day 1 and a closing time in the night from Saturday to Sunday (00:00 UTC); an admin can change both. |
 | **Add to calendar** | With the date of Day 1 set, a player adds a confirmed time slot to the calendar of their phone, in their own time zone, with a reminder 15 minutes before. |
+| **Schedule in Discord** | With a channel webhook, the planner posts the schedule of a day in your Discord channel when that day closes, and keeps that message up to date. Everyone reads the times in their own time zone. |
 | **Link preview** | A shared link shows the event name, a short text and a picture in chat apps such as Discord and WhatsApp. |
 | **15 languages** | English, Türkçe, Русский, Українська, Español, Français, Deutsch, Polski, Italiano, Português, Nederlands, العربية (right to left), 简体中文, 繁體中文 and 한국어. A first-time visitor gets the language of their phone when the app has it, otherwise English. The admin pages are English only. |
 
@@ -153,11 +154,41 @@ Open `http://localhost:12348`; the admin page is at `http://localhost:12348/admi
 | `EVENT_CYCLE_START` | Optional. A date on which an event started, `YYYY-MM-DD`. Default `2026-12-28`. Used to fill in the dates of the next event. |
 | `EVENT_CYCLE_DAYS` | Optional. Days between two events. Default `28`. |
 | `MIGHTPULSE_API_KEY` | Optional. Enables the player lookup (https://api.mightpulse.com). |
+| `DISCORD_WEBHOOK_URL` | Optional. The address of a Discord channel webhook; the schedule is posted in that channel (see "Schedule in Discord"). Treat it as a password. |
 | `ADMIN_SESSION_HOURS` | Optional. How long an admin stays logged in and a phone remembers a player. Default 168 (7 days). |
 | `ENABLE_SCREENSHOT_UPLOAD` | Optional. `true` lets players add a backpack screenshot for verification. |
 | `AUTO_LANGUAGE` | Optional. `false` makes every first-time visitor start in English instead of the language of their phone. |
 | `DATABASE_PATH` | Where the SQLite database is stored. Default `data/planner.db`. |
 | `PIN_MAX_FAILURES`, `PIN_MAX_FAILURES_PER_VISITOR`, `PIN_MAX_FAILURES_PER_DAY` | Optional. Wrong PIN attempts allowed per player per 15 minutes (5), per visitor per 15 minutes (20) and per player per day (30). |
+
+### Schedule in Discord
+
+The planner can post the schedule in a Discord channel by itself. It uses a channel webhook, so no
+bot is needed.
+
+1. In Discord: **Edit Channel → Integrations → Webhooks → New Webhook**. Give it a name and a
+   picture if you like, then **Copy Webhook URL**.
+2. On the hosting, add the variable `DISCORD_WEBHOOK_URL` with that address and let the app start
+   again. Anyone who has the address can post in the channel, so keep it to yourself; the planner
+   never shows it on a page or in a log.
+3. That is all. The admin page now has a button "Post schedule to Discord" under Actions.
+
+What happens then:
+
+- **When sign-up closes**, the schedule is posted: one message per day that has time slots. With a
+  closing time per day, the message of a day is posted when that day closes.
+- **When an admin changes a time slot afterwards** (move, confirm, unlock, remove), the same message
+  is edited. The channel does not fill up with new messages.
+- **"Post schedule to Discord"** does both right away, also before sign-up closes; slots that are
+  not confirmed are marked "(not final yet)". A message somebody deleted in Discord is posted again.
+- With the date of Day 1 set, each line has the time in UTC and the time where the reader is
+  (Discord shows it in everyone's own time zone). Without the date, the times are in UTC only.
+- If Discord cannot be reached when sign-up closes, the planner tries again about every ten
+  minutes, six times. There is no timer in the app: like the closing itself, this happens at the
+  first visit after that moment. After that, use the button.
+- A day with very many time slots and long names may not fit in one Discord message; the message
+  then ends with how many are left out and a link to the full schedule.
+- A new event gets new messages; the messages of the previous event stay in the channel as they are.
 
 ---
 

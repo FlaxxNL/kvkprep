@@ -29,6 +29,9 @@ class Config:
     MIGHTPULSE_BASE_URL = os.environ.get(
         "MIGHTPULSE_BASE_URL", "https://api.mightpulse.com/v1"
     )
+    # Optional: the address of a Discord channel webhook. With it the schedule
+    # of a day is posted in that channel when the day closes. Keep it secret.
+    DISCORD_WEBHOOK_URL = os.environ.get("DISCORD_WEBHOOK_URL")
     # Brakes on the lookup, kept just under the MightPulse limits (60/min, 5000/day)
     MIGHTPULSE_MAX_PER_MINUTE = int(os.environ.get("MIGHTPULSE_MAX_PER_MINUTE", "50"))
     MIGHTPULSE_MAX_PER_DAY = int(os.environ.get("MIGHTPULSE_MAX_PER_DAY", "4500"))

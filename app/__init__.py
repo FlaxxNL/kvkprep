@@ -35,7 +35,7 @@ from werkzeug.utils import secure_filename
 
 from config import Config
 
-from . import admins, calendar_file, database, event_cycle, logic, pins, player_lookup, ratelimit, translations
+from . import admins, calendar_file, database, discord_post, event_cycle, logic, pins, player_lookup, ratelimit, translations
 from .logic import (
     format_minutes,
     get_ordered_active_days,
@@ -343,6 +343,7 @@ def create_app():
             units = [(day, day in still_open) for day in active_day_list(event)[0]]
         else:
             units = [(None, registration_open(event))]
+        closed_now = []
         for day, is_open in units:
             key = closed_marker(event_uid, day)
             done = database.get_setting(db, key)
@@ -380,12 +381,175 @@ def create_app():
                     app.audit_logger.info(
                         f"AUTO: {what} closed in event {event_uid}; nothing to do, both switches are off"
                     )
+                closed_now.extend(active_day_list(event)[0] if day is None else [day])
             except Exception as error:  # noqa: BLE001
                 db.rollback()
                 db.execute("DELETE FROM settings WHERE key = ?", (key,))
                 db.commit()
                 app.audit_logger.error(f"AUTO: Finishing the closed registration failed: {error}")
+        discord_after_closing(db, event, closed_now)
         return None
+
+    # ---- Discord ------------------------------------------------------
+    # With DISCORD_WEBHOOK_URL set, the schedule of a day is posted in that
+    # channel when the day closes: one message per day, edited afterwards
+    # when an admin changes a slot. See app/discord_post.py.
+
+    DISCORD_RETRY_MINUTES = 10
+    DISCORD_RETRIES = 6
+
+    def discord_webhook():
+        return discord_post.clean_webhook_url(Config.DISCORD_WEBHOOK_URL)
+
+    def discord_key(kind, event_uid, day):
+        return f"discord_{kind}:{event_uid}:{day}"
+
+    def discord_rows(db, event, day, config):
+        """The assigned slots of a day, in order, as discord_post wants them."""
+        slot_count = event["slot_count"] or 49
+        starts = slot_start_minutes(slot_count)
+        starts_on = parse_starts_on(event["starts_on"]) if event["starts_on"] else None
+        rows = []
+        for row in db.execute(
+            "SELECT a.slot_index, a.is_locked, s.player_name, s.alliance_name "
+            "FROM assignments a JOIN submissions s ON s.event_uid = a.event_uid "
+            "AND s.day_type = a.day_type AND s.player_id = a.player_id "
+            "WHERE a.event_uid = ? AND a.day_type = ? ORDER BY a.slot_index",
+            (event["uid"], day),
+        ).fetchall():
+            if not 0 <= row["slot_index"] < slot_count:
+                continue
+            start = starts[row["slot_index"]]
+            unix = None
+            if starts_on is not None:
+                begins = calendar_file.slot_times(starts_on, max(day_number(day, config), 1), start)[0]
+                unix = int(begins.replace(tzinfo=timezone.utc).timestamp())
+            rows.append(
+                {
+                    "start": hhmm(start),
+                    "end": hhmm(start + 30),
+                    "name": row["player_name"],
+                    "alliance": row["alliance_name"],
+                    "final": bool(row["is_locked"]),
+                    "unix": unix,
+                }
+            )
+        return rows
+
+    def discord_sync(db, event, days, create, force=False):
+        """Bring the Discord message of each of these days up to date.
+
+        `create`: post a message for a day that has none yet (and has slots);
+        without it only messages that exist are edited. `force`: send also
+        when nothing changed, which puts back a message deleted in Discord.
+        Returns the days per outcome, or None when no webhook is set.
+        """
+        webhook = discord_webhook()
+        if not webhook:
+            return None
+        event_uid = event["uid"]
+        config = active_day_list(event)[1]
+        starts_on = parse_starts_on(event["starts_on"]) if event["starts_on"] else None
+        try:
+            schedule_url = url_for("schedule", _external=True)
+        except Exception:  # noqa: BLE001
+            schedule_url = None
+        result = {"posted": [], "updated": [], "failed": [], "same": [], "skipped": [], "reason": None}
+        for day in days:
+            message_key = discord_key("msg", event_uid, day)
+            mark_key = discord_key("mark", event_uid, day)
+            message_id = database.get_setting(db, message_key)
+            rows = discord_rows(db, event, day, config)
+            if not message_id and (not create or not rows):
+                result["skipped"].append(day)
+                continue
+            date_label = None
+            if starts_on is not None:
+                date = starts_on + timedelta(days=max(day_number(day, config), 1) - 1)
+                date_label = f"{date:%A} {date.day} {date:%B %Y}"
+            payload = discord_post.build_message(
+                event["name"], admin_day_title(day, config), rows, schedule_url, date_label
+            )
+            mark = discord_post.fingerprint(payload)
+            if message_id and not force and database.get_setting(db, mark_key) == mark:
+                result["same"].append(day)
+                continue
+            outcome, new_id, reason = discord_post.send(webhook, payload, message_id)
+            if outcome == "failed":
+                result["failed"].append(day)
+                result["reason"] = reason
+                app.audit_logger.error(
+                    f"DISCORD: Schedule for {day} in event {event_uid} not sent ({reason})"
+                )
+                continue
+            database.set_setting(db, message_key, new_id)
+            database.set_setting(db, mark_key, mark)
+            db.execute("DELETE FROM settings WHERE key = ?", (discord_key("due", event_uid, day),))
+            db.commit()
+            result[outcome].append(day)
+            app.audit_logger.info(
+                f"DISCORD: Schedule for {day} in event {event_uid} {outcome} ({len(rows)} slot(s))"
+            )
+        return result
+
+    def discord_after_closing(db, event, closed_now):
+        """Post the days that just closed. A day Discord did not take is tried
+        again every DISCORD_RETRY_MINUTES minutes, DISCORD_RETRIES times."""
+        if not discord_webhook():
+            return
+        try:
+            event_uid = event["uid"]
+            now = utcnow()
+            waiting = {}
+            for row in db.execute(
+                "SELECT key, value FROM settings WHERE key LIKE ?",
+                (discord_key("due", event_uid, "%"),),
+            ).fetchall():
+                tries, _, stamp = str(row["value"]).partition("|")
+                last = parse_closes_at(stamp)
+                if last is None or now - last >= timedelta(minutes=DISCORD_RETRY_MINUTES):
+                    waiting[row["key"].rsplit(":", 1)[1]] = int(tries) if tries.isdigit() else 0
+            days = list(closed_now) + [day for day in waiting if day not in closed_now]
+            if not days:
+                return
+            result = discord_sync(db, event, days, create=True)
+            for day in result["failed"]:
+                tries = waiting.get(day, 0) + 1
+                key = discord_key("due", event_uid, day)
+                if tries > DISCORD_RETRIES:
+                    db.execute("DELETE FROM settings WHERE key = ?", (key,))
+                    app.audit_logger.error(
+                        f"DISCORD: Gave up on the schedule for {day} in event {event_uid}; "
+                        'use "Post schedule to Discord" on the admin page'
+                    )
+                else:
+                    database.set_setting(db, key, f"{tries}|{now:%Y-%m-%dT%H:%M}")
+            for day in days:
+                if day not in result["failed"]:
+                    db.execute("DELETE FROM settings WHERE key = ?", (discord_key("due", event_uid, day),))
+            db.commit()
+        except Exception as error:  # noqa: BLE001
+            db.rollback()
+            app.audit_logger.error(f"DISCORD: Posting after closing failed ({type(error).__name__})")
+
+    @app.after_request
+    def discord_follow_changes(response):
+        """After a change by an admin: edit the messages that are in Discord."""
+        try:
+            if (
+                request.method == "POST"
+                and request.path.startswith("/admin")
+                and request.endpoint not in (None, "admin_login", "admin_discord_post")
+                and response.status_code < 400
+                and discord_webhook()
+                and is_admin()
+            ):
+                db = database.get_db()
+                event = get_active_event(db)
+                discord_sync(db, event, active_day_list(event)[0], create=False)
+        except Exception as error:  # noqa: BLE001
+            app.audit_logger.error(f"DISCORD: Updating after a change failed ({type(error).__name__})")
+        return response
 
     def event_view(event):
         """The event as a plain dict for the templates."""
@@ -2338,6 +2502,16 @@ def create_app():
             slot_times=slot_times,
             schedule_text=schedule_text,
             schedule_text_all=schedule_text_all,
+            discord={
+                "ready": bool(discord_webhook()),
+                "invalid": bool((Config.DISCORD_WEBHOOK_URL or "").strip()) and not discord_webhook(),
+                "posted": [
+                    admin_day_title(day, active_days_config)
+                    for day in active_days
+                    if database.get_setting(db, discord_key("msg", event_uid, day))
+                ],
+                "per_day": event_dict["per_day"],
+            },
             vip_list=vip_list,
             admin_name=admin_name,
             is_main_admin=admin_name == MAIN_ADMIN,
@@ -2916,6 +3090,42 @@ def create_app():
                 return jsonify({"error": "Lookup unavailable", "registered": registered}), 503
             player_lookup.store_cached(db, fid, info)
         return jsonify(dict(info, registered=registered))
+
+    @app.route("/admin/discord_post", methods=["POST"])
+    @admin_required
+    def admin_discord_post(event_uid):
+        """Post the schedule of every day in the Discord channel right away,
+        or edit the messages that are there."""
+        db = database.get_db()
+        event = get_active_event(db)
+        result = discord_sync(db, event, active_day_list(event)[0], create=True, force=True)
+        if result is None:
+            flash("Discord is not set up (DISCORD_WEBHOOK_URL).", "error")
+            return redirect(url_for("admin_dashboard"))
+
+        def count(days):
+            return f"{len(days)} day{'' if len(days) == 1 else 's'}"
+
+        done = []
+        if result["posted"]:
+            done.append(f"{count(result['posted'])} posted")
+        if result["updated"]:
+            done.append(f"{count(result['updated'])} updated")
+        if done:
+            flash(f"Schedule in Discord: {', '.join(done)}.", "success")
+        if result["failed"]:
+            flash(
+                f"Discord did not take the schedule of {count(result['failed'])} ({result['reason']}). "
+                "Check the webhook address in DISCORD_WEBHOOK_URL and try again.",
+                "error",
+            )
+        elif not done:
+            flash("Nothing to post: no time slots are assigned yet.", "error")
+        app.audit_logger.info(
+            f"ADMIN: Schedule sent to Discord for event {event_uid}: "
+            f"{len(result['posted'])} posted, {len(result['updated'])} updated, {len(result['failed'])} failed"
+        )
+        return redirect(url_for("admin_dashboard"))
 
     @app.route("/admin/refresh_players", methods=["POST"])
     @admin_required

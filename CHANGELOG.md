@@ -2,6 +2,32 @@
 
 All notable changes to this copy of the Kingdom Appointment Planner, newest first.
 
+## Version 2.4 (December 2026)
+
+The schedule in Discord. Nothing changes until the new variable is set; no database changes.
+
+### Added
+
+- **Schedule in Discord:** with the variable `DISCORD_WEBHOOK_URL` (the address of a channel
+  webhook), the planner posts the schedule in that channel when sign-up closes: one message per day
+  that has time slots. With a closing time per day, the message of a day is posted when that day
+  closes. No bot is needed.
+- When an admin changes a time slot afterwards, the same message is edited instead of a new one
+  being posted.
+- A button "Post schedule to Discord" on the admin page, under Actions, posts or updates the
+  messages right away. Slots that are not confirmed are marked "(not final yet)". It also puts back
+  a message that was deleted in Discord.
+- With the date of Day 1 set, each line shows the time in UTC and the time in the reader's own time
+  zone.
+- If Discord cannot be reached when sign-up closes, the planner tries again about every ten
+  minutes, six times.
+
+### Security
+
+- The webhook address is never shown on a page or written to a log. Only addresses of Discord
+  webhooks are accepted. Player names and alliance tags cannot add formatting, links or mentions to
+  the message.
+
 ## Version 2.3 (December 2026)
 
 A closing time per day. Two new database columns, added automatically at the first start; an

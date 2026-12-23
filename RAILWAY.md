@@ -14,6 +14,7 @@ path and everything survives every redeploy.
    | `SECRET_KEY` | a long random text (for example `python -c "import secrets;print(secrets.token_urlsafe(48))"`). **Never change it afterwards**: all player PINs and logins depend on it. |
    | `ADMIN_PASSWORD` | the password of the main admin account `admin` at `/admin`. Pick a long one (at least 10 characters). If this variable is missing, the older `SUPERADMIN_SECRET` is used as the password. |
    | `MIGHTPULSE_API_KEY` | optional: API key from https://api.mightpulse.com (log in with Discord → Create API key). Fills in name, avatar and alliance after a player enters a Player ID. Without a key, players type their name themselves. |
+   | `DISCORD_WEBHOOK_URL` | optional: the address of a Discord channel webhook (Discord: Edit Channel → Integrations → Webhooks → Copy Webhook URL). The schedule of a day is then posted in that channel when the day closes. Treat it as a password. See "Schedule in Discord" in the README. |
    | `ADMIN_SESSION_HOURS` | optional: how long an admin stays logged in and how long a phone remembers a player, in hours (default `168` = 7 days). |
    | `AUTO_LANGUAGE` | optional: `false` makes every first-time visitor start in English instead of the language of their phone. |
 
