@@ -1,5 +1,6 @@
 /* Lola's laser cows: the small game on the /lola page.
-   Lola shoots cows from her eyes; a balloon that is hit bursts into candy. */
+   Lola shoots cows from her eyes; a balloon that is hit bursts into candy.
+   After a round the score can go on the leaderboard under a name. */
 (function () {
     'use strict';
 
@@ -13,6 +14,7 @@
     var CANDY = ['\uD83C\uDF6C', '\uD83C\uDF6D', '\uD83C\uDF6B', '\uD83C\uDF69', '\uD83E\uDDC1', '\uD83C\uDF6A'];
     var COW = '\uD83D\uDC04';
     var SPARKLE = '\u2728';
+    var MEDALS = ['\uD83E\uDD47', '\uD83E\uDD48', '\uD83E\uDD49']; // first, second and third place
     // Where Lola's eyes are in her drawing (viewBox 300 x 360)
     var EYES = [[118, 150], [182, 150]];
 
@@ -165,15 +167,6 @@
             return true;
         };
 
-        // The balloon closest to Lola that is on the field, or null
-        game.lowest = function () {
-            var found = null;
-            game.balloons.forEach(function (balloon) {
-                if (balloon.y < game.height && (!found || balloon.y > found.y)) found = balloon;
-            });
-            return found;
-        };
-
         function finish() {
             game.running = false;
             game.over = true;
@@ -254,7 +247,7 @@
         return game;
     }
 
-    // ---------- The page: drawing, taps and keys ----------
+    // ---------- The page: drawing, taps and the leaderboard ----------
     function boot(win, doc) {
         var stage = doc.getElementById('lola-stage');
         var canvas = doc.getElementById('lola-canvas');
@@ -269,6 +262,19 @@
         var scoreText = doc.getElementById('lola-score');
         var timeText = doc.getElementById('lola-time');
         var bestText = doc.getElementById('lola-best');
+        // Saving a score: all of it is optional, the game plays without
+        var saveForm = doc.getElementById('lola-save');
+        var nameInput = doc.getElementById('lola-name');
+        var saveButton = doc.getElementById('lola-save-button');
+        var saveStatus = doc.getElementById('lola-save-status');
+        var boardList = doc.getElementById('lola-board-list');
+        var boardEmpty = doc.getElementById('lola-board-empty');
+        var scoreUrl = stage.getAttribute ? stage.getAttribute('data-score-url') : null;
+        var formToken = stage.getAttribute ? stage.getAttribute('data-csrf') : null;
+        var canSave = !!(saveForm && nameInput && saveButton && scoreUrl && win.fetch);
+        var result = null; // the round that can still be saved: { score, popped }
+        var saving = null; // the round that is on its way to the server
+        var myName = '';
         var calm = !!(win.matchMedia && win.matchMedia('(prefers-reduced-motion: reduce)').matches);
         var game = createGame({ calm: calm });
         var frameId = 0, last = null, endShown = true, shown = {};
@@ -276,6 +282,7 @@
         var best = 0;
 
         try { best = parseInt(win.localStorage.getItem('lola-best'), 10) || 0; } catch (error) { best = 0; }
+        try { myName = String(win.localStorage.getItem('lola-name') || ''); } catch (error) { myName = ''; }
 
         function setText(element, key, value) {
             if (element && shown[key] !== value) {
@@ -441,6 +448,100 @@
             game.bits.forEach(drawBit);
         }
 
+        // ----- The leaderboard -----
+        function sameName(one, other) {
+            return String(one).toLowerCase() === String(other).toLowerCase();
+        }
+
+        function say(text, wrong) {
+            if (!saveStatus) return;
+            saveStatus.textContent = text;
+            saveStatus.className = 'save-status' + (wrong ? ' error' : '');
+        }
+
+        // The list as the server sent it: [{ rank, name, score }]
+        function showBoard(rows) {
+            if (!boardList) return;
+            while (boardList.firstChild) boardList.removeChild(boardList.firstChild);
+            rows.forEach(function (row) {
+                var item = doc.createElement('li');
+                if (myName && sameName(row.name, myName)) item.className = 'me';
+                [['rank', row.rank <= 3 ? MEDALS[row.rank - 1] : row.rank], ['who', row.name], ['pts', row.score]].forEach(function (part) {
+                    var span = doc.createElement('span');
+                    span.className = part[0];
+                    span.textContent = String(part[1]);
+                    item.appendChild(span);
+                });
+                boardList.appendChild(item);
+            });
+            if (boardEmpty) boardEmpty.hidden = rows.length > 0;
+        }
+
+        // The list that came with the page: light up the name used on this phone
+        function markMine() {
+            if (!boardList || !myName || !boardList.querySelectorAll) return;
+            Array.prototype.forEach.call(boardList.querySelectorAll('li'), function (item) {
+                var who = item.querySelector('.who');
+                if (who && sameName(who.textContent, myName)) item.className = 'me';
+            });
+        }
+
+        function saved(round, name, data) {
+            myName = data.name || name;
+            try { win.localStorage.setItem('lola-name', myName); } catch (error) { /* private mode: not kept */ }
+            var rows = data.top || [];
+            showBoard(rows);
+            if (result !== round) return; // the next round has started meanwhile
+            result = null;
+            saveForm.hidden = true;
+            nameInput.value = myName;
+            var shown = rows.some(function (row) { return row.rank === data.rank; });
+            if (!data.rank) {
+                say('This score did not reach the leaderboard.');
+            } else if (!data.improved) {
+                say('"' + myName + '" already has a better score: ' + data.best + ' (number ' + data.rank + ').');
+            } else if (shown) {
+                say('Saved! You are number ' + data.rank + ' on the leaderboard.');
+            } else {
+                say('Saved! You are number ' + data.rank + '; the list shows the top ' + rows.length + '.');
+            }
+            if (button.focus) button.focus();
+        }
+
+        function save(event) {
+            if (event && event.preventDefault) event.preventDefault();
+            if (!canSave || !result || saving === result) return;
+            var round = result;
+            var name = String(nameInput.value || '').replace(/\s+/g, ' ').trim();
+            if (!name) {
+                say('Fill in a name first.', true);
+                if (nameInput.focus) nameInput.focus();
+                return;
+            }
+            saving = round;
+            saveButton.disabled = true;
+            say('Saving\u2026');
+            win.fetch(scoreUrl, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-CSRFToken': formToken || '' },
+                body: JSON.stringify({ name: name, score: round.score, popped: round.popped })
+            }).then(function (response) {
+                return response.json().catch(function () { return {}; }).then(function (data) {
+                    return { ok: response.ok, data: data || {} };
+                });
+            }).catch(function () {
+                return { ok: false, data: {} };
+            }).then(function (answer) {
+                if (saving === round) saving = null;
+                if (answer.ok && answer.data.ok) {
+                    saved(round, name, answer.data);
+                } else if (result === round) {
+                    saveButton.disabled = false;
+                    say(answer.data.error || 'The score could not be saved. Try again.', true);
+                }
+            });
+        }
+
         function showEnd() {
             endShown = true;
             var record = game.score > best;
@@ -451,13 +552,22 @@
             message.textContent = "Time's up! Score " + game.score + ' with ' + game.popped + ' balloon' + (game.popped === 1 ? '' : 's') +
                 ' popped.' + (record ? ' New best!' : '');
             button.textContent = 'Play again';
+            // A round with points can go on the leaderboard
+            result = canSave && game.score > 0 ? { score: game.score, popped: game.popped } : null;
+            say('');
+            if (canSave) {
+                saveForm.hidden = !result;
+                saveButton.disabled = false;
+                if (!nameInput.value) nameInput.value = myName;
+            }
             stage.classList.remove('playing');
             panel.hidden = false;
             // Not at once: somebody who is still tapping would start a new round by accident
             button.disabled = true;
             win.setTimeout(function () {
                 button.disabled = false;
-                if (button.focus) button.focus();
+                // With a score to save the name comes first (and a phone opens its keyboard on focus)
+                if (!result && button.focus) button.focus();
             }, 900);
             hud();
         }
@@ -488,6 +598,9 @@
             if (button.disabled) return;
             resize();
             game.start();
+            result = null;
+            if (saveForm) saveForm.hidden = true;
+            say('');
             endShown = false;
             panel.hidden = true;
             stage.classList.add('playing');
@@ -506,23 +619,16 @@
             if (event.preventDefault) event.preventDefault();
             shootAt(event.clientX, event.clientY);
         });
-        // Keyboard: Space or Enter shoots at the balloon closest to Lola
-        doc.addEventListener('keydown', function (event) {
-            if (!game.running || (event.key !== ' ' && event.key !== 'Spacebar' && event.key !== 'Enter')) return;
-            var tag = event.target && event.target.tagName ? String(event.target.tagName).toUpperCase() : '';
-            if (tag === 'A' || tag === 'BUTTON' || tag === 'INPUT') return;
-            if (event.preventDefault) event.preventDefault();
-            var target = game.lowest();
-            var from = eyes();
-            if (target) game.fire(target.x, target.y, from);
-            else game.fire((from[0].x + from[1].x) / 2, 0, from);
-        });
+        // No shooting from the keyboard: every shot has to be aimed
+        if (canSave) saveForm.addEventListener('submit', save);
         win.addEventListener('resize', resize);
         // Back from another tab: no jump in time
         doc.addEventListener('visibilitychange', function () { last = null; });
 
         resize();
         hud();
+        if (nameInput) nameInput.value = myName;
+        markMine();
         // The score line and the explanation are only there when the game is
         ['lola-hud', 'lola-hint'].forEach(function (id) {
             var element = doc.getElementById(id);
@@ -533,8 +639,9 @@
     }
 
     var game = typeof document !== 'undefined' ? boot(window, document) : null;
-    // For the automated checks only
-    if (typeof window !== 'undefined') {
+    // For the automated checks only: they ask for it before the script runs.
+    // On the page itself the running game is not reachable from outside.
+    if (typeof window !== 'undefined' && window.lolaTest) {
         window.lolaGameTest = { createGame: createGame, distanceToSegment: distanceToSegment, game: game };
     }
 }());

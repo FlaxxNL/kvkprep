@@ -35,7 +35,7 @@ from werkzeug.utils import secure_filename
 
 from config import Config
 
-from . import admins, calendar_file, database, discord_post, event_cycle, logic, pins, player_lookup, ratelimit, translations
+from . import admins, calendar_file, database, discord_post, event_cycle, logic, lola_scores, pins, player_lookup, ratelimit, translations
 from .logic import (
     format_minutes,
     get_ordered_active_days,
@@ -1271,9 +1271,43 @@ def create_app():
             )
         return render_signup(event, blank_form(), remembered=remembered)
 
+    # Lola's game. The leaderboard keeps the best score per name
+    # (see app/lola_scores.py).
+    LOLA_SAVES_PER_VISITOR = 30  # per 10 minutes; a round takes 45 seconds
+    LOLA_SAVES_WINDOW = 10 * 60
+
     @app.route("/lola")
     def lola():
-        return render_template("lola.html")
+        return render_template(
+            "lola.html",
+            scores=lola_scores.top(database.get_db()),
+            name_max=lola_scores.NAME_MAX,
+            shown=lola_scores.SHOWN,
+        )
+
+    @app.route("/lola/score", methods=["POST"])
+    def lola_score():
+        """Put the score of a round on the leaderboard, under the name given."""
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify({"error": "That score cannot be saved."}), 400
+        name = lola_scores.clean_name(data.get("name"))
+        if not name:
+            return jsonify({"error": "Fill in a name first."}), 400
+        score, popped = data.get("score"), data.get("popped")
+        if not lola_scores.valid_result(score, popped):
+            return jsonify({"error": "That score cannot be saved."}), 400
+
+        db = database.get_db()
+        if not ratelimit.hit(
+            db, f"lola-score:{client_ip()}", LOLA_SAVES_PER_VISITOR, LOLA_SAVES_WINDOW
+        ):
+            return (
+                jsonify({"error": "Too many scores from this connection. Try again in a few minutes."}),
+                429,
+            )
+        result = lola_scores.save(db, name, score, popped)
+        return jsonify(dict(result, ok=True, name=name, top=lola_scores.top(db)))
 
     @app.route("/favicon.ico")
     def favicon():
@@ -2516,6 +2550,11 @@ def create_app():
             admin_name=admin_name,
             is_main_admin=admin_name == MAIN_ADMIN,
             admin_users=admin_users,
+            lola_open=request.args.get("open") == "lola",
+            lola_board=[
+                dict(entry, day=datetime.fromtimestamp(entry["achieved_at"], timezone.utc).strftime("%Y-%m-%d"))
+                for entry in lola_scores.entries(db)
+            ],
             password_min_length=admins.PASSWORD_MIN_LENGTH,
             max_favorites=MAX_FAVORITES,
         )
@@ -3124,6 +3163,37 @@ def create_app():
         app.audit_logger.info(
             f"ADMIN: Schedule sent to Discord for event {event_uid}: "
             f"{len(result['posted'])} posted, {len(result['updated'])} updated, {len(result['failed'])} failed"
+        )
+        return redirect(url_for("admin_dashboard"))
+
+    @app.route("/admin/lola/remove", methods=["POST"])
+    @admin_required
+    def admin_lola_remove(event_uid):
+        """Take one name off the leaderboard of Lola's game."""
+        try:
+            entry_id = int(request.form.get("id") or "")
+        except ValueError:
+            entry_id = None
+        removed = lola_scores.remove(database.get_db(), entry_id) if entry_id is not None else None
+        if removed is None:
+            flash("That score is not on the leaderboard any more.", "error")
+            return redirect(url_for("admin_dashboard"))
+        app.audit_logger.info(
+            f"ADMIN: Removed '{removed['name']}' (score {removed['score']}) from the Lola leaderboard"
+        )
+        flash(f'"{removed["name"]}" was removed from the Lola leaderboard.', "success")
+        # Back to the list, still open: there may be more to remove
+        return redirect(url_for("admin_dashboard", open="lola", _anchor="fold-lola"))
+
+    @app.route("/admin/lola/clear", methods=["POST"])
+    @admin_required
+    def admin_lola_clear(event_uid):
+        """Empty the leaderboard of Lola's game."""
+        count = lola_scores.clear(database.get_db())
+        app.audit_logger.info(f"ADMIN: Emptied the Lola leaderboard ({count} score(s))")
+        flash(
+            f"The Lola leaderboard is empty again ({count} score{'' if count == 1 else 's'} removed).",
+            "success",
         )
         return redirect(url_for("admin_dashboard"))
 

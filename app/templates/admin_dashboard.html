@@ -305,6 +305,36 @@
             </div>
         </details>
         {% endif %}
+
+        <details class="fold" id="fold-lola"{% if lola_open %} open{% endif %}>
+            <summary>Lola leaderboard ({{ lola_board|length }})</summary>
+            <div class="fold-body">
+                <p class="hint">The scores of the game on the <a href="{{ url_for('lola') }}">Lola page</a>: the best score per name; the page shows the first 10. Anyone can type any name, so remove what does not belong here. A removed name can be used again.</p>
+                {% if lola_board %}
+                <div class="list">
+                    {% for entry in lola_board %}
+                    <div class="list-row">
+                        <span><strong>{{ entry.rank }}. {{ entry.name }}</strong>
+                            <span class="muted">· {{ entry.score }} point{{ '' if entry.score == 1 else 's' }} · {{ entry.day }}</span></span>
+                        <form action="{{ url_for('admin_lola_remove') }}" method="POST" data-no-ajax
+                              data-confirm="Remove {{ entry.name }} from the Lola leaderboard?">
+                            {{ csrf() }}
+                            <input type="hidden" name="id" value="{{ entry.id }}">
+                            <button type="submit" class="btn btn-tiny btn-danger">Remove</button>
+                        </form>
+                    </div>
+                    {% endfor %}
+                </div>
+                <form action="{{ url_for('admin_lola_clear') }}" method="POST" data-no-ajax
+                      data-confirm="Remove all {{ lola_board|length }} scores from the Lola leaderboard? This cannot be undone.">
+                    {{ csrf() }}
+                    <button type="submit" class="btn btn-danger">Empty the leaderboard</button>
+                </form>
+                {% else %}
+                <p class="muted">No scores yet.</p>
+                {% endif %}
+            </div>
+        </details>
     </section>
 
     {# Addresses and the form token for the buttons the script builds itself #}

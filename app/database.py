@@ -188,6 +188,19 @@ def init_db():
         )
     """)
 
+    # Leaderboard of the game on the /lola page: the best score per name
+    # (see app/lola_scores.py). Not tied to an event.
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS lola_scores (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            name_key TEXT NOT NULL UNIQUE,
+            score INTEGER NOT NULL,
+            popped INTEGER NOT NULL,
+            achieved_at INTEGER NOT NULL
+        )
+    """)
+
     # 3. Ensure 'assignments' table exists and has the correct schema
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS assignments (

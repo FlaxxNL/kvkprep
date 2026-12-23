@@ -2,6 +2,33 @@
 
 All notable changes to this copy of the Kingdom Appointment Planner, newest first.
 
+## Version 2.6 (December 2026)
+
+A leaderboard for Lola's game. The planner itself is unchanged. The database gets one new table
+(`lola_scores`); that happens by itself at the first start.
+
+### Added
+
+- **Leaderboard on the Lola page:** after a round with points you can fill in a name and save the
+  score. The page shows the top 10, with your own name lit up. Each name keeps its best score;
+  capitals do not matter ("Lola" and "LOLA" are one name). With the same score, whoever had it first
+  stays ahead. The name is remembered on the phone for the next round.
+- **Admin page:** a new part "Lola leaderboard" under Registration lists every saved score (at most
+  100 are kept), with a button to remove one name and a button to empty the whole list. Both are
+  written to the audit log.
+
+### Changed
+
+- **No more shooting with the keyboard:** Space and Enter aimed by themselves and could be held down.
+  Every shot now has to be aimed with a tap or a click.
+
+### Good to know
+
+- Anyone can type any name, and a browser game counts the score on the player's own device, so a
+  determined cheat cannot be ruled out. The server refuses scores the game cannot give (more than 250
+  points, or more points than the popped balloons are worth) and takes at most 30 saves per 10 minutes
+  from one connection. For the rest: remove what does not belong on the list.
+
 ## Version 2.5 (December 2026)
 
 A game on the Lola page. The planner itself is unchanged; no database changes.
