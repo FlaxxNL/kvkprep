@@ -61,10 +61,11 @@
                 <span class="pill pill-ok">Open</span>
                 {% else %}
                 <span class="pill pill-danger">Closed</span>
-                {% if event.switched_on %}<span class="muted small">(closing time has passed)</span>{% endif %}
+                {% if event.switched_on %}<span class="muted small">({{ 'all days have closed' if event.per_day else 'closing time has passed' }})</span>{% endif %}
                 {% endif %}
                 <span class="muted small">{{ player_count }} player{{ '' if player_count == 1 else 's' }} signed up</span>
-                {% if event.closes_at %}<span class="muted small">Closes {{ event.closes_at|replace('T', ' ') }} UTC</span>{% endif %}
+                {% if event.per_day %}<span class="muted small">Each day closes {{ event.close_hours }} hour{{ '' if event.close_hours == 1 else 's' }} before its reset</span>
+                {% elif event.closes_at %}<span class="muted small">Closes {{ event.closes_at|replace('T', ' ') }} UTC</span>{% endif %}
             </div>
         </div>
 
@@ -82,18 +83,49 @@
                 </select>
             </div>
             <div class="field">
+                <label for="set-close-mode">Closing time</label>
+                <select class="input" id="set-close-mode" name="close_mode">
+                    <option value="event" {% if event.close_mode != 'day' %}selected{% endif %}>One closing time for all days</option>
+                    <option value="day" {% if event.close_mode == 'day' %}selected{% endif %}>Each day closes before its own reset</option>
+                </select>
+            </div>
+            <div class="field" data-close-mode="event">
                 <label for="set-closes-at">Closes automatically at (UTC, optional)</label>
-                <input class="input" type="datetime-local" id="set-closes-at" name="closes_at" value="{{ event.closes_at or '' }}">
+                <input class="input" type="datetime-local" id="set-closes-at" name="closes_at" value="{{ event.closes_at_stored or '' }}">
+            </div>
+            <div class="field" data-close-mode="day">
+                <label for="set-close-hours">Hours before the reset of each day</label>
+                <input class="input" type="number" id="set-close-hours" name="close_hours" min="1" max="168" step="1" inputmode="numeric" value="{{ event.close_hours }}">
+                <p class="hint">The reset is at 00:00 UTC. With 24, sign-up for a day closes one day before that day starts. Needs the date of Day 1.</p>
             </div>
             <div class="field">
                 <label for="set-starts-on">Date of Day 1 (UTC, optional)</label>
                 <input class="input" type="date" id="set-starts-on" name="starts_on" value="{{ event.starts_on or '' }}">
                 <p class="hint">With a date, players get an "Add to calendar" button at a confirmed time slot.</p>
             </div>
-            {% if event.starts_on != next_event.starts_on or (next_event.closes_at and event.closes_at != next_event.closes_at) %}
+            {% if event.close_mode == 'day' %}
+            {% if event.starts_on != next_event.starts_on %}
+            <div class="field wide">
+                <button type="submit" class="btn btn-tiny" formaction="{{ url_for('admin_next_dates') }}" formnovalidate>Fill in the next event</button>
+                <p class="hint">Day 1 on {{ next_event.starts_label }}. Saves this date only.</p>
+            </div>
+            {% endif %}
+            {% elif event.starts_on != next_event.starts_on or (next_event.closes_at and event.closes_at_stored != next_event.closes_at) %}
             <div class="field wide">
                 <button type="submit" class="btn btn-tiny" formaction="{{ url_for('admin_next_dates') }}" formnovalidate>Fill in the next event</button>
                 <p class="hint">Day 1 on {{ next_event.starts_label }}{% if next_event.closes_label %}, registration closes {{ next_event.closes_label }} (the night from Saturday to Sunday){% endif %}. Saves these two dates only.</p>
+            </div>
+            {% endif %}
+            {% if event.close_mode == 'day' and not event.per_day %}
+            <p class="notice notice-error wide">A closing time per day needs the date of Day 1. Until it is filled in, registration stays open until you close it.</p>
+            {% elif day_closing %}
+            <div class="wide day-closing-list">
+                <p class="hint">Sign-up closes per day (UTC):</p>
+                <ul>
+                    {% for item in day_closing %}
+                    <li>{{ item.title }}: {{ item.closes_at|replace('T', ' ') }}{% if not item.open %} <span class="pill pill-danger">Closed</span>{% endif %}</li>
+                    {% endfor %}
+                </ul>
             </div>
             {% endif %}
             <fieldset class="field wide">
@@ -113,7 +145,7 @@
                     <label class="check"><input type="checkbox" name="auto_assign" value="1" {% if auto_assign %}checked{% endif %}>Assign time slots automatically</label>
                     <label class="check"><input type="checkbox" name="auto_confirm" value="1" {% if auto_confirm %}checked{% endif %}>Confirm all time slots when registration closes</label>
                 </div>
-                <p class="hint">Assign automatically: after every sign-up or change the time slots are handed out again, and one last time when registration closes. Players see their slot as "Not final yet" until it is confirmed. A slot you confirmed stays where it is; a slot you placed by hand without confirming it can move again. Confirm when registration closes: all slots become final, and players get the "Add to calendar" button.</p>
+                <p class="hint">Assign automatically: after every sign-up or change the time slots are handed out again, and one last time when registration closes. Players see their slot as "Not final yet" until it is confirmed. A slot you confirmed stays where it is; a slot you placed by hand without confirming it can move again. Confirm when registration closes: all slots become final, and players get the "Add to calendar" button. With a closing time per day, both happen for each day when that day closes.</p>
             </fieldset>
             <div class="wide row">
                 <button type="submit" class="btn btn-primary">Save settings</button>
@@ -227,11 +259,15 @@
                         <label for="new-starts-on">Date of Day 1 (UTC, optional)</label>
                         <input class="input" type="date" id="new-starts-on" name="starts_on" value="{{ next_event.starts_on }}">
                     </div>
+                    {% if event.close_mode == 'day' %}
+                    <p class="hint wide">Filled in with the next event: it starts on a Monday, every four weeks. As in the current event, each day closes {{ event.close_hours }} hour{{ '' if event.close_hours == 1 else 's' }} before its reset; that needs the date of Day 1.</p>
+                    {% else %}
                     <div class="field">
                         <label for="new-closes-at">Closes automatically at (UTC, optional)</label>
                         <input class="input" type="datetime-local" id="new-closes-at" name="closes_at" value="{{ next_event.closes_at or '' }}">
                     </div>
                     <p class="hint wide">Filled in with the next event: it starts on a Monday, every four weeks, and registration closes the night from Saturday to Sunday. Change or clear a date if it does not fit.</p>
+                    {% endif %}
                     <div class="field wide">
                         <label class="check"><input type="checkbox" name="open_now" value="1" checked>Open registration right away</label>
                     </div>

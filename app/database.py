@@ -71,6 +71,10 @@ def init_db():
         ("closes_at", "ALTER TABLE events ADD COLUMN closes_at TEXT DEFAULT NULL"),
         # Date of Day 1 (UTC "YYYY-MM-DD"); gives the time slots a calendar date
         ("starts_on", "ALTER TABLE events ADD COLUMN starts_on TEXT DEFAULT NULL"),
+        # Closing: "event" = one closing time for all days (closes_at);
+        # "day" = each day closes close_hours hours before its own reset
+        ("close_mode", "ALTER TABLE events ADD COLUMN close_mode TEXT DEFAULT 'event'"),
+        ("close_hours", "ALTER TABLE events ADD COLUMN close_hours INTEGER DEFAULT 24"),
     ):
         if column not in columns:
             try:

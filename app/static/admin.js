@@ -457,9 +457,25 @@
         show();
     }
 
+    // Two ways of closing: show only the field that belongs to the chosen one
+    function initCloseMode() {
+        var select = doc.getElementById('set-close-mode');
+        if (!select) return;
+        function show() {
+            $all('[data-close-mode]').forEach(function (field) {
+                field.hidden = field.getAttribute('data-close-mode') !== select.value;
+            });
+            var label = doc.getElementById('closes-local');
+            if (label) label.hidden = select.value === 'day';
+        }
+        select.addEventListener('change', show);
+        show();
+    }
+
     doc.documentElement.classList.add('js');
     activateTab(recall(TAB_KEY));
     initClosingTime();
+    initCloseMode();
 
     // For the automated checks only
     window.kvkAdminTest = { selectSlot: selectSlot, sortTable: sortTable, filterTable: filterTable, activateTab: activateTab };

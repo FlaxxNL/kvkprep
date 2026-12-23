@@ -30,7 +30,7 @@
     <div class="stack">
         {% if event.is_open %}
         <a class="btn btn-primary" href="{{ url_for('my_edit') }}">{{ t("submitted_change_btn") }}</a>
-        <p class="hint center">{{ t("my_change_until") }}{% if event.closes_at %} ({{ utc_time(event.closes_at) }}){% endif %}</p>
+        <p class="hint center">{{ t("my_change_until") }}{% if event.closes_at and not event.per_day %} ({{ utc_time(event.closes_at) }}){% endif %}</p>
         {% else %}
         <div class="notice notice-info">{{ t("my_closed") }}</div>
         {% endif %}

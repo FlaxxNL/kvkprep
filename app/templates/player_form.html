@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% from '_parts.html' import tz_switch, closing_banner, time_range with context %}
+{% from '_parts.html' import tz_switch, closing_banner, time_range, utc_time with context %}
 {% set nav = 'my' if edit else 'signup' %}
 {% set lang_next = url_for('my_edit') if edit else url_for('index') %}
 {% set f = form.fields %}
@@ -102,10 +102,13 @@
             <label class="daycard">
                 <input type="checkbox" class="daycard-input" id="day-{{ day.key }}" name="days" value="{{ day.key }}"
                        {% if day.key in form.days %}checked{% endif %}>
-                <span class="daycard-body"><span class="daycard-title">{{ day.title }}</span><span class="daycard-check" aria-hidden="true"></span></span>
+                <span class="daycard-body"><span class="daycard-title">{{ day.title }}{% if day.closes_at %}<span class="daycard-sub">{{ t("reg_closes") }}: {{ utc_time(day.closes_at) }}</span>{% endif %}</span><span class="daycard-check" aria-hidden="true"></span></span>
             </label>
             {% endfor %}
         </div>
+        {% for title in closed_days %}
+        <p class="hint day-closed">{{ title }}: {{ t("closed_title") }}</p>
+        {% endfor %}
     </section>
 
     <!-- One step per day: resources and time slots -->

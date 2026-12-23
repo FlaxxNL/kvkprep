@@ -2,6 +2,29 @@
 
 All notable changes to this copy of the Kingdom Appointment Planner, newest first.
 
+## Version 2.3 (December 2026)
+
+A closing time per day. Two new database columns, added automatically at the first start; an
+existing event keeps its one closing time.
+
+### Added
+
+- **Closing time per day:** under Settings, "Closing time" now has two choices. "One closing time
+  for all days" works as before. With "Each day closes before its own reset", sign-up for a day
+  closes a number of hours before the reset of that day, which is 00:00 UTC. You fill in the
+  hours once (1 to 168, 24 to start with) and they count for every day; the app counts back from
+  the date of Day 1, so that date is needed. Switching between the two keeps what was filled in
+  for the other.
+- When a day closes, the other days stay open. Players can still sign up for those days and change
+  them; the day that closed is no longer on the form, and its sign-ups and time slots stay as they
+  are. The form says which day closes next, with the countdown, and each day shows its own closing
+  time, also on "My registration".
+- **Automatic assignment and confirmation per day:** with a closing time per day, the slots of a
+  day are handed out one last time and confirmed when that day closes, and its "Add to calendar"
+  button appears. After a sign-up only the days that are still open are handed out again.
+- The admin page lists the closing time of each day and marks the days that have closed. A new
+  event closes the same way as the event before it.
+
 ## Version 2.2 (December 2026)
 
 Time slots are handed out by the app itself, plus three small extras. New settings on the admin page

@@ -75,6 +75,9 @@ input[type="datetime-local"].input::-webkit-date-and-time-value, input[type="dat
 .form-grid .wide { grid-column: 1 / -1; }
 /* One grid, so the boxes line up under each other */
 .checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 4px 16px; }
+/* Per-day closing times under the settings */
+.day-closing-list ul { margin: 4px 0 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
+.day-closing-list .pill { margin-inline-start: 4px; }
 .check { display: flex; align-items: center; gap: 8px; min-height: 36px; font-size: var(--fs-base); cursor: pointer; }
 .check input { width: 20px; height: 20px; margin: 0; accent-color: var(--gold); }
 

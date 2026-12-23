@@ -204,10 +204,65 @@ def create_app():
             event = db.execute("SELECT * FROM events WHERE uid = ?", (uid,)).fetchone()
         return event
 
+    # ---- Closing ------------------------------------------------------
+    # Two ways, chosen on the admin page. "event": one closing time for all
+    # days (closes_at). "day": each day closes a number of hours before its
+    # own reset, which is 00:00 UTC on that day; this needs the date of Day 1.
+
+    CLOSE_HOURS_DEFAULT = 24
+    CLOSE_HOURS_MAX = 168
+
+    def close_hours(event):
+        try:
+            hours = int(event["close_hours"])
+        except (TypeError, ValueError):
+            hours = CLOSE_HOURS_DEFAULT
+        return min(max(hours, 1), CLOSE_HOURS_MAX)
+
+    def closes_per_day(event):
+        """True when each day closes on its own. Without the date of Day 1
+        there is nothing to count back from, so the one closing time counts."""
+        return event["close_mode"] == "day" and parse_starts_on(event["starts_on"]) is not None
+
+    def active_day_list(event):
+        try:
+            config = json.loads(event["active_days"])
+        except (json.JSONDecodeError, TypeError):
+            config = {}
+        return get_ordered_active_days(config), config
+
+    def day_closes_at(event, day, config):
+        """Per-day closing: when sign-up for this day closes (UTC)."""
+        reset = datetime.combine(
+            parse_starts_on(event["starts_on"]), datetime.min.time()
+        ) + timedelta(days=max(day_number(day, config), 1) - 1)
+        return reset - timedelta(hours=close_hours(event))
+
+    def open_days(event):
+        """The days a player can still sign up for or change, in order."""
+        days, config = active_day_list(event)
+        if event["is_open"] == 0:
+            return []
+        now = utcnow()
+        if closes_per_day(event):
+            return [day for day in days if now < day_closes_at(event, day, config)]
+        closes = parse_closes_at(event["closes_at"]) if event["closes_at"] else None
+        return days if closes is None or now < closes else []
+
+    def signup_days(event):
+        """The days on the sign-up form. A day that has closed is left alone,
+        the same way as a day that is switched off: its sign-ups are kept."""
+        if closes_per_day(event):
+            return open_days(event)
+        return active_day_list(event)[0]
+
     def registration_open(event):
-        """Open unless switched off by an admin or past the closing time."""
+        """Open unless switched off by an admin or past the closing time. With
+        a closing time per day: open as long as one day is."""
         if event["is_open"] == 0:
             return False
+        if closes_per_day(event):
+            return bool(open_days(event))
         closes = parse_closes_at(event["closes_at"]) if event["closes_at"] else None
         return closes is None or utcnow() < closes
 
@@ -219,13 +274,20 @@ def create_app():
     def auto_setting(db, key):
         return database.get_setting(db, key, "1") != "0"
 
-    def auto_assign(db, event_uid, reason):
+    def auto_assign(db, event_uid, reason, days=None):
         """Hand out the slots again if that switch is on. Confirmed slots stay.
+        `days` limits it to those days; None means all days.
         A failure here must never get in the way of a sign-up."""
         if not auto_setting(db, "auto_assign"):
             return False
+        if days is not None and not days:
+            return False
         try:
-            logic.run_distribution_algorithm(event_uid)
+            if days is None:
+                logic.run_distribution_algorithm(event_uid)
+            else:
+                for day in days:
+                    logic.run_distribution_algorithm(event_uid, day)
         except Exception as error:  # noqa: BLE001
             db.rollback()
             app.audit_logger.error(f"AUTO: Automatic assignment failed ({reason}): {error}")
@@ -233,75 +295,119 @@ def create_app():
         app.audit_logger.info(f"AUTO: Slots assigned in event {event_uid} ({reason})")
         return True
 
-    def confirm_all(db, event_uid):
-        """Confirm every assigned slot of the event; returns how many were tentative."""
+    def assign_days(event):
+        """The days automatic assignment covers after a sign-up. With a closing
+        time per day a day that has closed is final, so only the open days."""
+        return open_days(event) if closes_per_day(event) else None
+
+    def confirm_all(db, event_uid, day=None):
+        """Confirm every assigned slot of the event, or of one day; returns how
+        many were tentative."""
+        only_day, args = ("", (event_uid,)) if day is None else (" AND day_type = ?", (event_uid, day))
         cursor = db.execute(
-            "UPDATE assignments SET is_locked = 1 WHERE event_uid = ? AND is_locked = 0",
-            (event_uid,),
+            f"UPDATE assignments SET is_locked = 1 WHERE event_uid = ?{only_day} AND is_locked = 0",
+            args,
         )
         db.execute(
-            "UPDATE submissions SET status = 'Locked' WHERE event_uid = ? AND EXISTS ("
+            f"UPDATE submissions SET status = 'Locked' WHERE event_uid = ?{only_day} AND EXISTS ("
             "SELECT 1 FROM assignments a WHERE a.event_uid = submissions.event_uid "
             "AND a.day_type = submissions.day_type AND a.player_id = submissions.player_id)",
-            (event_uid,),
+            args,
         )
         db.commit()
         return cursor.rowcount
 
-    def closed_marker(event_uid):
-        return f"closed_done:{event_uid}"
+    def closed_marker(event_uid, day=None):
+        return f"closed_done:{event_uid}" + (f":{day}" if day else "")
+
+    def forget_closed_markers(db, event_uid):
+        """Drop every "already finished" mark of the event, for all days."""
+        db.execute(
+            "DELETE FROM settings WHERE key = ? OR key LIKE ?",
+            (closed_marker(event_uid), closed_marker(event_uid) + ":%"),
+        )
 
     @app.before_request
     def finish_closed_registration():
         """Once after registration closes (by the clock or by an admin): assign
         one last time and confirm all slots, as far as the switches say so.
+        With a closing time per day this happens for each day when it closes.
         There is no timer in the app, so the first visit after closing does it."""
         if request.endpoint in (None, "static"):
             return None
         db = database.get_db()
         event = get_active_event(db)
         event_uid = event["uid"]
-        key = closed_marker(event_uid)
-        done = database.get_setting(db, key)
-        if registration_open(event):
+        if closes_per_day(event):
+            still_open = open_days(event)
+            units = [(day, day in still_open) for day in active_day_list(event)[0]]
+        else:
+            units = [(None, registration_open(event))]
+        for day, is_open in units:
+            key = closed_marker(event_uid, day)
+            done = database.get_setting(db, key)
+            if is_open:
+                if done:
+                    # Opened again: the next closing counts as a new one
+                    db.execute("DELETE FROM settings WHERE key = ?", (key,))
+                    db.commit()
+                continue
             if done:
-                # Opened again: the next closing counts as a new one
+                continue
+            # Only one of several workers gets to do it
+            cursor = db.execute(
+                "INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)",
+                (key, utcnow().strftime("%Y-%m-%dT%H:%M")),
+            )
+            db.commit()
+            if cursor.rowcount != 1:
+                continue
+            what = "Registration" if day is None else f"Registration for {day}"
+            try:
+                assigned = auto_assign(
+                    db,
+                    event_uid,
+                    "registration closed" if day is None else f"registration for {day} closed",
+                    days=None if day is None else [day],
+                )
+                confirmed = None
+                if auto_setting(db, "auto_confirm"):
+                    confirmed = confirm_all(db, event_uid, day)
+                    app.audit_logger.info(
+                        f"AUTO: {what} closed, {confirmed} slot(s) confirmed in event {event_uid}"
+                    )
+                if not assigned and confirmed is None:
+                    app.audit_logger.info(
+                        f"AUTO: {what} closed in event {event_uid}; nothing to do, both switches are off"
+                    )
+            except Exception as error:  # noqa: BLE001
+                db.rollback()
                 db.execute("DELETE FROM settings WHERE key = ?", (key,))
                 db.commit()
-            return None
-        if done:
-            return None
-        # Only one of several workers gets to do it
-        cursor = db.execute(
-            "INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)",
-            (key, utcnow().strftime("%Y-%m-%dT%H:%M")),
-        )
-        db.commit()
-        if cursor.rowcount != 1:
-            return None
-        try:
-            assigned = auto_assign(db, event_uid, "registration closed")
-            confirmed = None
-            if auto_setting(db, "auto_confirm"):
-                confirmed = confirm_all(db, event_uid)
-                app.audit_logger.info(
-                    f"AUTO: Registration closed, {confirmed} slot(s) confirmed in event {event_uid}"
-                )
-            if not assigned and confirmed is None:
-                app.audit_logger.info(
-                    f"AUTO: Registration closed in event {event_uid}; nothing to do, both switches are off"
-                )
-        except Exception as error:  # noqa: BLE001
-            db.rollback()
-            db.execute("DELETE FROM settings WHERE key = ?", (key,))
-            db.commit()
-            app.audit_logger.error(f"AUTO: Finishing the closed registration failed: {error}")
+                app.audit_logger.error(f"AUTO: Finishing the closed registration failed: {error}")
         return None
 
     def event_view(event):
         """The event as a plain dict for the templates."""
-        closes = parse_closes_at(event["closes_at"]) if event["closes_at"] else None
+        stored = parse_closes_at(event["closes_at"]) if event["closes_at"] else None
         starts_on = parse_starts_on(event["starts_on"]) if event["starts_on"] else None
+        days, config = active_day_list(event)
+        per_day = closes_per_day(event)
+        # With a closing time per day, "closes_at" is the next one to come and
+        # "closes_day" the day it belongs to
+        closes, closes_day, day_closing = stored, None, []
+        if per_day:
+            still_open = open_days(event)
+            for day in days:
+                day_closing.append(
+                    {
+                        "day": day,
+                        "closes_at": day_closes_at(event, day, config).strftime("%Y-%m-%dT%H:%M"),
+                        "open": day in still_open,
+                    }
+                )
+            closes_day = still_open[0] if still_open else None
+            closes = day_closes_at(event, closes_day, config) if closes_day else None
         return {
             "uid": event["uid"],
             "name": event["name"],
@@ -310,6 +416,12 @@ def create_app():
             "switched_on": event["is_open"] != 0,
             "is_open": registration_open(event),
             "closes_at": closes.strftime("%Y-%m-%dT%H:%M") if closes else None,
+            "closes_day": closes_day,
+            "closes_at_stored": stored.strftime("%Y-%m-%dT%H:%M") if stored else None,
+            "close_mode": "day" if event["close_mode"] == "day" else "event",
+            "close_hours": close_hours(event),
+            "per_day": per_day,
+            "day_closing": day_closing,
             "starts_on": starts_on.isoformat() if starts_on else None,
         }
 
@@ -479,6 +591,10 @@ def create_app():
             return f'{text} {translate("closed_title")}'
         if event.get("closes_at"):
             when = str(event["closes_at"]).replace("T", " ")
+            if event.get("closes_day"):
+                # A closing time per day: say which day closes next
+                title = day_title(event["closes_day"], event.get("active_days"))
+                return f'{text} {title} · {translate("reg_closes")}: {when} UTC'
             return f'{text} {translate("reg_closes")}: {when} UTC'
         return text
 
@@ -821,6 +937,8 @@ def create_app():
         }
         days = []
         first = None
+        per_day = closes_per_day(event)
+        still_open = open_days(event) if per_day else []
         for day in get_ordered_active_days(config):
             row = rows.get(day)
             if row is None:
@@ -861,6 +979,12 @@ def create_app():
                     "ranges": slot_ranges(slots, slot_count),
                     "favorites": [(starts[index], starts[index] + 30) for index in favorites],
                     "assignment": assignment,
+                    # A closing time per day: until when this day can be changed,
+                    # or that it has closed while other days are still open
+                    "closes_at": day_closes_at(event, day, config).strftime("%Y-%m-%dT%H:%M")
+                    if day in still_open
+                    else None,
+                    "closed": per_day and bool(still_open) and day not in still_open,
                 }
             )
         if first is None:
@@ -883,7 +1007,7 @@ def create_app():
         rows = {row["day_type"]: row for row in player_submissions(db, event["uid"], player_id)}
         form = blank_form()
         first = None
-        for day in get_ordered_active_days(config):
+        for day in signup_days(event):
             row = rows.get(day)
             if row is None:
                 continue
@@ -913,7 +1037,7 @@ def create_app():
                 else:
                     form["fields"][field["name"]] = str(value)
         if first is None:
-            # Only days that are switched off: start from the player's details
+            # Only days that are switched off or closed: start from the player's details
             first = next(iter(rows.values()), None)
         if first is None:
             return None
@@ -930,9 +1054,25 @@ def create_app():
     def render_signup(event, form, errors=None, edit=False, status=200, remembered=None):
         config = json.loads(event["active_days"])
         slot_count = event["slot_count"] or 49
+        per_day = closes_per_day(event)
+        on_form = signup_days(event)
         days = [
-            {"key": day, "title": day_title(day, config), "fields": DAY_FIELDS[day]}
+            {
+                "key": day,
+                "title": day_title(day, config),
+                "fields": DAY_FIELDS[day],
+                "closes_at": day_closes_at(event, day, config).strftime("%Y-%m-%dT%H:%M")
+                if per_day
+                else None,
+            }
+            for day in on_form
+        ]
+        # A closing time per day: the days that have closed are named, so a
+        # player sees why they are not on the form
+        closed_days = [
+            day_title(day, config)
             for day in get_ordered_active_days(config)
+            if per_day and day not in on_form
         ]
         errors = errors or []
         return (
@@ -940,6 +1080,7 @@ def create_app():
                 "player_form.html",
                 event=event_view(event),
                 days=days,
+                closed_days=closed_days,
                 slot_starts=slot_start_minutes(slot_count),
                 form=form,
                 errors=errors,
@@ -1034,7 +1175,9 @@ def create_app():
             return render_template("closed.html", event=event_view(event), remembered=None), 403
 
         config = json.loads(event["active_days"])
-        active_days = get_ordered_active_days(config)
+        # With a closing time per day: only the days that are still open. A day
+        # that has closed is not touched below, so its sign-up stays as it is.
+        active_days = signup_days(event)
         slot_count = event["slot_count"] or 49
         errors = []
 
@@ -1114,7 +1257,16 @@ def create_app():
                 else:
                     new_pin = pin
 
-        if not chosen:
+        # A day that closed while the form was open: say so instead of
+        # dropping it without a word
+        too_late = [
+            day
+            for day in get_ordered_active_days(config)
+            if day not in active_days and day in request.form.getlist("days")
+        ]
+        for day in too_late:
+            problem("days", f'{day_title(day, config)}: {translate("closed_title")}')
+        if not chosen and not too_late:
             problem("days", translate("pf_err_choose_day"))
         for day in chosen:
             entry = entries[day]
@@ -1231,7 +1383,12 @@ def create_app():
             f"SUBMISSION: Player {player_name} ({player_id}) "
             f"{'changed' if existing else 'registered'} {', '.join(chosen)} in event {event_uid}"
         )
-        auto_assign(db, event_uid, f"player {player_id} {'changed' if existing else 'registered'}")
+        auto_assign(
+            db,
+            event_uid,
+            f"player {player_id} {'changed' if existing else 'registered'}",
+            days=assign_days(event),
+        )
         remember_player(event_uid, player_id, get_pin_row(db, event_uid, player_id))
         session["saved"] = "changed" if existing else "new"
         session.pop("last_submission", None)
@@ -1606,9 +1763,32 @@ def create_app():
 
         is_open = 1 if request.form.get("registration") == "open" else 0
 
+        # How registration closes: one closing time for all days, or each day
+        # a number of hours before its own reset. A form without these fields
+        # leaves them as they are.
+        current = db.execute(
+            "SELECT close_mode, close_hours, closes_at FROM events WHERE uid = ?", (event_uid,)
+        ).fetchone()
+        mode = "day" if current["close_mode"] == "day" else "event"
+        if "close_mode" in request.form:
+            mode = "day" if request.form.get("close_mode") == "day" else "event"
+        hours = close_hours(current)
+        raw_hours = western_digits(request.form.get("close_hours", "").strip())
+        if raw_hours:
+            if not (raw_hours.isascii() and raw_hours.isdigit() and 1 <= int(raw_hours) <= CLOSE_HOURS_MAX):
+                flash(
+                    f"The hours before the reset must be a whole number from 1 to {CLOSE_HOURS_MAX}.",
+                    "error",
+                )
+                return redirect(url_for("admin_dashboard"))
+            hours = int(raw_hours)
+
         closes_at = None
         raw_closes = request.form.get("closes_at", "").strip()
-        if raw_closes:
+        if mode == "day":
+            # Not in use with a closing time per day: kept as it was
+            closes_at = current["closes_at"]
+        elif raw_closes:
             parsed = parse_closes_at(raw_closes)
             if parsed is None:
                 flash("The closing time is not a valid date and time.", "error")
@@ -1630,6 +1810,12 @@ def create_app():
                 flash("The date of Day 1 is not a valid date.", "error")
                 return redirect(url_for("admin_dashboard"))
             starts_on = parsed_date.isoformat()
+        if mode == "day" and starts_on is None:
+            flash(
+                "A closing time per day needs the date of Day 1: the app counts back from the reset of each day.",
+                "error",
+            )
+            return redirect(url_for("admin_dashboard"))
 
         # Which days players can sign up for. Sign-ups of a day that is switched
         # off are kept and come back when the day is switched on again.
@@ -1652,9 +1838,13 @@ def create_app():
             active_days.setdefault("research_day", 2)
 
         db.execute(
-            "UPDATE events SET name = ?, is_open = ?, closes_at = ?, starts_on = ?, active_days = ? WHERE uid = ?",
-            (name, is_open, closes_at, starts_on, json.dumps(active_days), event_uid),
+            "UPDATE events SET name = ?, is_open = ?, closes_at = ?, starts_on = ?, active_days = ?, "
+            "close_mode = ?, close_hours = ? WHERE uid = ?",
+            (name, is_open, closes_at, starts_on, json.dumps(active_days), mode, hours, event_uid),
         )
+        if mode != ("day" if current["close_mode"] == "day" else "event"):
+            # The other way of closing: what was finished before is looked at again
+            forget_closed_markers(db, event_uid)
         # The two switches for automatic assignment. A change counts from the
         # next closing, or right away when registration is closed already.
         if request.form.get("auto_present") == "1":
@@ -1665,12 +1855,13 @@ def create_app():
                     changed = True
                 database.set_setting(db, key, value)
             if changed:
-                db.execute("DELETE FROM settings WHERE key = ?", (closed_marker(event_uid),))
+                forget_closed_markers(db, event_uid)
         db.commit()
         app.audit_logger.info(
             f"ADMIN: Settings saved for event {event_uid}: name={name!r}, "
-            f"registration={'open' if is_open else 'closed'}, closes_at={closes_at}, "
-            f"starts_on={starts_on}, "
+            f"registration={'open' if is_open else 'closed'}, "
+            + (f"closing=per day, {hours}h before reset, " if mode == "day" else f"closes_at={closes_at}, ")
+            + f"starts_on={starts_on}, "
             f"auto_assign={'on' if auto_setting(db, 'auto_assign') else 'off'}, "
             f"auto_confirm={'on' if auto_setting(db, 'auto_confirm') else 'off'}, "
             f"days={','.join(get_ordered_active_days(active_days))}"
@@ -1714,7 +1905,9 @@ def create_app():
         """Fill in the date of Day 1 and the closing time of the next event."""
         db = database.get_db()
         dates = next_event_dates()
-        if dates["closes_at"]:
+        event = db.execute("SELECT * FROM events WHERE uid = ?", (event_uid,)).fetchone()
+        per_day = event["close_mode"] == "day"
+        if dates["closes_at"] and not per_day:
             db.execute(
                 "UPDATE events SET starts_on = ?, closes_at = ? WHERE uid = ?",
                 (dates["starts_on"], dates["closes_at"], event_uid),
@@ -1724,9 +1917,17 @@ def create_app():
         db.commit()
         app.audit_logger.info(
             f"ADMIN: Dates of the next event filled in for event {event_uid}: "
-            f"starts_on={dates['starts_on']}, closes_at={dates['closes_at'] or 'unchanged'}"
+            f"starts_on={dates['starts_on']}, "
+            f"closes_at={dates['closes_at'] if dates['closes_at'] and not per_day else 'unchanged'}"
         )
-        if dates["closes_at"]:
+        if per_day:
+            hours = close_hours(event)
+            flash(
+                f"Day 1 is {dates['starts_label']}. Each day closes {hours} hour{'' if hours == 1 else 's'} "
+                "before its reset.",
+                "success",
+            )
+        elif dates["closes_at"]:
             flash(
                 f"Day 1 is {dates['starts_label']}. Registration closes {dates['closes_label']}.",
                 "success",
@@ -1747,7 +1948,7 @@ def create_app():
         slot_count = 49 if request.form.get("slot_count") == "49" else 48
         is_open = 1 if request.form.get("open_now") == "1" else 0
         previous = db.execute(
-            "SELECT server_id FROM events WHERE uid = ?", (event_uid,)
+            "SELECT server_id, close_mode, close_hours FROM events WHERE uid = ?", (event_uid,)
         ).fetchone()
         new_uid = database.create_event(
             db,
@@ -1762,11 +1963,18 @@ def create_app():
         closes = parse_closes_at(request.form.get("closes_at", "").strip())
         if closes is not None and closes <= utcnow():
             closes = None
+        per_day = bool(previous) and previous["close_mode"] == "day"
+        if per_day:
+            # A closing time per day: the one closing time is not in use
+            closes = None
+        # The new event closes the same way as the one before it
         db.execute(
-            "UPDATE events SET starts_on = ?, closes_at = ? WHERE uid = ?",
+            "UPDATE events SET starts_on = ?, closes_at = ?, close_mode = ?, close_hours = ? WHERE uid = ?",
             (
                 starts.isoformat() if starts else None,
                 closes.strftime("%Y-%m-%dT%H:%M") if closes else None,
+                "day" if per_day else "event",
+                close_hours(previous) if previous else CLOSE_HOURS_DEFAULT,
                 new_uid,
             ),
         )
@@ -2106,6 +2314,10 @@ def create_app():
             auto_assign=auto_setting(db, "auto_assign"),
             auto_confirm=auto_setting(db, "auto_confirm"),
             next_event=next_event_dates(),
+            day_closing=[
+                dict(item, title=admin_day_title(item["day"], active_days_config))
+                for item in event_dict["day_closing"]
+            ],
             active_days=active_days,
             submissions_by_day=submissions_by_day,
             assignments=rich_assignments,
@@ -2528,7 +2740,7 @@ def create_app():
             f"ADMIN: Imported {len(data)} submissions for {len(unique_players)} players in event {event_uid}"
         )
         if registration_open(event):
-            auto_assign(db, event_uid, "sign-ups imported")
+            auto_assign(db, event_uid, "sign-ups imported", days=assign_days(event))
         flash(
             f"Successfully imported {len(data)} submissions for {len(unique_players)} players.",
             "success",
