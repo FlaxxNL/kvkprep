@@ -165,6 +165,15 @@ def init_db():
             if "duplicate column name" not in str(e):
                 raise
 
+    # Set when an admin put the player in a slot by hand (the admin's name);
+    # empty for players who signed up themselves
+    if "added_by" not in columns:
+        try:
+            cursor.execute("ALTER TABLE submissions ADD COLUMN added_by TEXT")
+        except sqlite3.OperationalError as e:
+            if "duplicate column name" not in str(e):
+                raise
+
     # VIP players: first in line when slots are handed out. The label belongs
     # to the player, not to one event, and stays until an admin removes it.
     cursor.execute("""

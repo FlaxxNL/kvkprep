@@ -198,6 +198,11 @@ input[type="datetime-local"].input::-webkit-date-and-time-value, input[type="dat
 .drawer-row.is-assigned.is-locked { border-color: rgba(52, 211, 153, 0.6); }
 .drawer-name { min-width: 0; font-weight: var(--w-medium); }
 .drawer-side { display: flex; align-items: center; gap: 8px; }
+.drawer-add { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); }
+.drawer-add-form { margin-top: 8px; }
+.drawer-add-form > * + * { margin-top: 8px; }
+.drawer-add-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; }
+.drawer-add-fields .input { width: 100%; }
 .points { color: var(--gold); font-weight: var(--w-strong); font-variant-numeric: tabular-nums; }
 
 /* ---------- Tables ---------- */

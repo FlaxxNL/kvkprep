@@ -339,7 +339,8 @@
 
     {# Addresses and the form token for the buttons the script builds itself #}
     <div id="admin-urls" hidden data-csrf="{{ csrf_token() }}" data-assign="{{ url_for('manual_assign') }}"
-         data-confirm-slot="{{ url_for('confirm') }}" data-unlock="{{ url_for('unlock') }}"></div>
+         data-confirm-slot="{{ url_for('confirm') }}" data-unlock="{{ url_for('unlock') }}"
+         data-add="{{ url_for('manual_add') }}" data-lookup="{{ '1' if player_lookup_enabled() else '0' }}"></div>
 
     <div id="admin-dynamic-content">
         <section class="card">
@@ -473,7 +474,7 @@
                             <span class="drawer-count pill">Tap a slot</span>
                         </div>
                         <div class="drawer-body">
-                            <p class="hint">Tap a slot in the grid above to see who can make it, assign a player, or lock the slot.</p>
+                            <p class="hint">Tap a slot in the grid above to see who can make it, assign a player, lock the slot, or add a player who did not sign up.</p>
                         </div>
                     </div>
                 </section>
@@ -535,14 +536,15 @@
                         {% set assignment = assignments_by_sub_id.get((sub.day_type, sub.player_id)) %}
                         <tbody data-row>
                             <tr class="sub-main" data-shelf-id="shelf-{{ sub.id }}"
-                                data-search="{{ sub.player_name }} {{ sub.player_id }} {{ sub.alliance_name or '' }} {{ sub.status }}{{ ' VIP' if sub.is_vip }}">
+                                data-search="{{ sub.player_name }} {{ '' if sub.is_guest else sub.player_id }} {{ sub.alliance_name or '' }} {{ sub.status }}{{ ' VIP' if sub.is_vip }}{{ ' added by admin' if sub.added_by }}">
                                 <td data-value="{{ sub.player_name }}">
                                     <div class="player">
                                         <span class="avatar">{% if sub.avatar_url %}<img src="{{ sub.avatar_url }}" alt="" referrerpolicy="no-referrer" loading="lazy">{% else %}<span aria-hidden="true">{{ (sub.player_name or '?')[:1]|upper }}</span>{% endif %}</span>
                                         <span>
                                             <span class="player-name"><bdi>{{ sub.player_name }}</bdi></span>
                                             {% if sub.is_vip %}<span class="pill pill-gold">VIP</span>{% endif %}
-                                            <br><span class="muted small num">ID {{ sub.player_id }}</span>
+                                            {% if sub.added_by %}<span class="pill" title="Did not sign up: added to a time slot by {{ sub.added_by }}">Added by admin</span>{% endif %}
+                                            <br>{% if sub.is_guest %}<span class="muted small">No Player ID</span>{% else %}<span class="muted small num">ID {{ sub.player_id }}</span>{% endif %}
                                             {% if enable_screenshot_upload and sub.backpack_url %}
                                             · <a class="small" href="{{ sub.backpack_url }}" target="_blank" rel="noopener">Backpack</a>
                                             {% endif %}
@@ -595,6 +597,7 @@
                                 <td data-label="Actions">
                                     <span class="row">
                                         <button type="button" class="btn btn-tiny" data-toggle-shelf="shelf-{{ sub.id }}">Details</button>
+                                        {% if not sub.is_guest %}
                                         <form action="{{ url_for('admin_vip') }}" method="POST">
                                             {{ csrf() }}
                                             <input type="hidden" name="player_id" value="{{ sub.player_id }}">
@@ -602,6 +605,7 @@
                                             <button type="submit" class="btn btn-tiny {{ 'is-on' if sub.is_vip }}"
                                                     title="{{ 'Remove the VIP label' if sub.is_vip else 'Mark as VIP: first in line when slots are assigned' }}">{{ '★ VIP' if sub.is_vip else '☆ VIP' }}</button>
                                         </form>
+                                        {% endif %}
                                         <form action="{{ url_for('delete') }}" method="POST" data-confirm="Delete the sign-up of {{ sub.player_name }} for this day?">
                                             {{ csrf() }}
                                             <input type="hidden" name="submission_id" value="{{ sub.id }}">

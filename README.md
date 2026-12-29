@@ -23,7 +23,7 @@ event.
 | **Four prep days** | Construction (Day 1), Research (Day 2), Troop Training (Day 4) and Construction + Research combined (Day 5). Admins switch each day on or off. |
 | **Automatic assignment** | The slots are handed out after every sign-up, giving priority to the players who contribute the most points, and confirmed when sign-up closes. Both can be switched off; one click then does the same by hand. |
 | **VIP players** | Admins can give a player a VIP label. VIPs are first in line when slots are handed out. |
-| **Manual control** | Lock an assignment, move a player to a slot by hand, or remove an entry. |
+| **Manual control** | Lock an assignment, move a player to a slot by hand, add a player who did not sign up (by Player ID or by name), or remove an entry. |
 | **Schedule** | A public, read-only schedule, in UTC or in the visitor's own time zone. Admins copy it as plain text for the alliance chat or Discord. |
 | **A login per admin** | The main account adds other admins, so the audit log shows who did what. |
 | **Open, close, closing time** | Admins open or close sign-up, or set a closing time that players see with a countdown: one closing time for all days, or each day a number of hours before its own reset (00:00 UTC). |

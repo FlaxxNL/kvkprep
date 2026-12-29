@@ -2,6 +2,37 @@
 
 All notable changes to this copy of the Kingdom Appointment Planner, newest first.
 
+## Version 2.7 (December 2026)
+
+Admins can put a player who did not sign up into a time slot. The database gets one new column
+(`added_by` in `submissions`); that happens by itself at the first start.
+
+### Added
+
+- **Add player by hand:** tap a time slot in the grid on the admin page. Under the slot details there
+  is a new button "+ Add player by hand". Enter the Player ID, the name, or both (and the alliance if
+  you like) and the player gets that slot, locked right away. It also works when registration has
+  closed.
+  - With a Player ID the name, alliance and avatar are looked up (when the player lookup is switched
+    on). When the lookup is off or finds nothing, enter the name as well.
+  - With a name only: if exactly one player of that name is in the event already, it is that player.
+    Otherwise the player is stored without a Player ID.
+  - A player who signed up for that day already is simply moved to the slot, like "Assign".
+  - A slot that is taken asks first; the player who had it goes back to waiting.
+- **Label "Added by admin"** in the sign-up list (hover to see which admin), and "No Player ID" for a
+  player who was added by name only. You can search the list for "added by admin".
+
+### Good to know
+
+- A player who was added by hand has no score and one possible time: the slot you chose. Change the
+  amounts under "Details" if you want the score to count.
+- When the player signs up later with the same Player ID, the label goes away and the player chooses
+  a PIN as usual. A player who was added by name only and signs up later is there twice: delete the
+  one without a Player ID.
+- On the schedule page, tapping a player copies the Player ID. For a player without one it copies
+  the name. In the CSV export the Player ID column is empty for such a player. Players without a
+  Player ID cannot get the VIP label.
+
 ## Version 2.6 (December 2026)
 
 A leaderboard for Lola's game. The planner itself is unchanged. The database gets one new table

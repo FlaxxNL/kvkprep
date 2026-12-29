@@ -1548,7 +1548,7 @@ def create_app():
                 db.execute(
                     "UPDATE submissions SET player_name = ?, avatar_url = ?, backpack_url = ?, "
                     "alliance_name = ?, resources = ?, raw_data = ?, feasible_slots = ?, "
-                    "favorite_slots = ?, status = ? "
+                    "favorite_slots = ?, status = ?, added_by = NULL "
                     "WHERE id = ?",
                     values
                     + (existing[day]["status"] if keep_slot else "Pending", existing[day]["id"]),
@@ -2284,6 +2284,7 @@ def create_app():
                     sub_dict["raw_resources"] = {}
                 sub_dict["avatar_url"] = validate_safe_url(row["avatar_url"])
                 sub_dict["is_vip"] = str(row["player_id"]) in vip_ids
+                sub_dict["is_guest"] = is_guest_id(row["player_id"])
                 submissions_by_day[row["day_type"]].append(sub_dict)
 
         # 2. Group assignments and related data by day_type
@@ -2559,6 +2560,22 @@ def create_app():
             max_favorites=MAX_FAVORITES,
         )
 
+    # A player an admin added by name only has no Player ID. Everything is
+    # stored per Player ID, so such a player gets a stand-in made from the
+    # name: the same name gives the same stand-in on every day.
+    GUEST_PREFIX = "name-"
+
+    def guest_key(name):
+        return unicodedata.normalize("NFKC", " ".join(str(name or "").split())).casefold()
+
+    def guest_id(name):
+        return GUEST_PREFIX + hashlib.sha256(guest_key(name).encode("utf-8")).hexdigest()[:12]
+
+    def is_guest_id(player_id):
+        return str(player_id or "").startswith(GUEST_PREFIX)
+
+    app.jinja_env.globals["is_guest_id"] = is_guest_id
+
     @app.route("/admin/vip", methods=["POST"])
     @admin_required
     def admin_vip(event_uid):
@@ -2580,6 +2597,38 @@ def create_app():
             app.audit_logger.info(f"ADMIN: VIP label removed from player {player_id}")
         db.commit()
         return redirect(url_for("admin_dashboard"))
+
+    def place_player(db, event_uid, day_type, slot_index, player_id):
+        """Give the slot to this player and lock it. Whoever had the slot goes
+        back to waiting; a slot the player had on this day is freed."""
+        holder = db.execute(
+            "SELECT player_id FROM assignments WHERE event_uid = ? AND day_type = ? AND slot_index = ?",
+            (event_uid, day_type, slot_index),
+        ).fetchone()
+        if holder and holder["player_id"] != player_id:
+            db.execute(
+                "UPDATE submissions SET status = 'Pending' WHERE event_uid = ? AND player_id = ? AND day_type = ?",
+                (event_uid, holder["player_id"], day_type),
+            )
+        db.execute(
+            "DELETE FROM assignments WHERE event_uid = ? AND player_id = ? AND day_type = ?",
+            (event_uid, player_id, day_type),
+        )
+        db.execute(
+            "REPLACE INTO assignments (event_uid, day_type, slot_index, player_id, is_locked) VALUES (?, ?, ?, ?, ?)",
+            (event_uid, day_type, slot_index, player_id, 1),
+        )
+        db.execute(
+            "UPDATE submissions SET status = 'Locked' WHERE event_uid = ? AND player_id = ? AND day_type = ?",
+            (event_uid, player_id, day_type),
+        )
+        # A player who was added by hand ticked no times: the slot the admin
+        # chose is the one time the player can make
+        db.execute(
+            "UPDATE submissions SET feasible_slots = ? WHERE event_uid = ? AND player_id = ? "
+            "AND day_type = ? AND added_by IS NOT NULL",
+            (json.dumps([slot_index]), event_uid, player_id, day_type),
+        )
 
     @app.route("/admin/manual_assign", methods=["POST"])
     @admin_required
@@ -2610,54 +2659,153 @@ def create_app():
 
         if not submission_id:
             return "Missing submission_id", 400
-        try:
-            _, player_id, day_type = submission_id.split("_", 2)
-        except (ValueError, AttributeError):
-            return "Invalid submission_id format", 400
-
         sub = db.execute(
-            "SELECT 1 FROM submissions WHERE id = ? AND event_uid = ?",
+            "SELECT player_id, day_type FROM submissions WHERE id = ? AND event_uid = ?",
             (submission_id, event_uid),
         ).fetchone()
         if not sub:
             return "Submission not found", 404
+        player_id, day_type = sub["player_id"], sub["day_type"]
 
         app.audit_logger.info(
             f"ADMIN: Manual assign - Player {player_id} to slot {slot_idx_val} for day {day_type} in event {event_uid}"
         )
-
-        # Check if there is an existing assignment in this slot that will be overridden
-        existing_assignment = db.execute(
-            "SELECT player_id FROM assignments WHERE event_uid = ? AND day_type = ? AND slot_index = ?",
-            (event_uid, day_type, slot_idx_val),
-        ).fetchone()
-        if existing_assignment and existing_assignment["player_id"] != player_id:
-            db.execute(
-                "UPDATE submissions SET status = 'Pending' WHERE event_uid = ? AND player_id = ? AND day_type = ?",
-                (event_uid, existing_assignment["player_id"], day_type),
-            )
-
-        # Delete any pre-existing assignment for this player on this day
-        db.execute(
-            "DELETE FROM assignments WHERE event_uid = ? AND player_id = ? AND day_type = ?",
-            (event_uid, player_id, day_type),
-        )
-
-        # Overwrite whatever was in the target slot and lock it
-        db.execute(
-            "REPLACE INTO assignments (event_uid, day_type, slot_index, player_id, is_locked) VALUES (?, ?, ?, ?, ?)",
-            (event_uid, day_type, slot_idx_val, player_id, 1),
-        )
-
-        # Update submission status to 'Locked'
-        db.execute(
-            "UPDATE submissions SET status = 'Locked' WHERE event_uid = ? AND player_id = ? AND day_type = ?",
-            (event_uid, player_id, day_type),
-        )
-
+        place_player(db, event_uid, day_type, slot_idx_val, player_id)
         db.commit()
 
         return redirect(url_for("admin_dashboard"))
+
+    @app.route("/admin/manual_add", methods=["POST"])
+    @admin_required
+    def manual_add(event_uid):
+        """Put a player who did not sign up into a time slot. The admin gives
+        the Player ID, the name, or both; the slot is locked for the player."""
+        db = database.get_db()
+        db.row_factory = sqlite3.Row
+        event = db.execute("SELECT * FROM events WHERE uid = ?", (event_uid,)).fetchone()
+        if event is None:
+            return "Event not found", 404
+        back = redirect(url_for("admin_dashboard"))
+
+        def refuse(message):
+            flash(message, "error")
+            return back
+
+        config = json.loads(event["active_days"])
+        day_type = request.form.get("day_type", "")
+        if day_type not in get_ordered_active_days(config):
+            return "Unknown day", 400
+        slot_count = event["slot_count"] if event["slot_count"] is not None else 49
+        raw_slot = request.form.get("slot_index", "")
+        if not (raw_slot.isascii() and raw_slot.isdigit() and int(raw_slot) < slot_count):
+            return "Invalid slot index", 400
+        slot_index = int(raw_slot)
+
+        player_id = western_digits("".join(request.form.get("player_id", "").split()))
+        player_name = " ".join(request.form.get("player_name", "").split())[:MAX_NAME_LENGTH]
+        alliance_name = " ".join(request.form.get("alliance_name", "").split())[:MAX_ALLIANCE_LENGTH]
+        avatar_url = None
+        if not player_id and not player_name:
+            return refuse("Enter the Player ID or the name of the player.")
+        if player_id and not (player_id.isascii() and player_id.isdigit() and len(player_id) <= 20):
+            return refuse("The Player ID has digits only. Leave it empty to add a player by name.")
+
+        if not player_id:
+            # By name only. A player of that name who is in this event already
+            # is that player; otherwise the name gets a stand-in for the ID.
+            wanted = guest_key(player_name)
+            known = {
+                row["player_id"]
+                for row in db.execute(
+                    "SELECT player_id, player_name FROM submissions WHERE event_uid = ?", (event_uid,)
+                ).fetchall()
+                if guest_key(row["player_name"]) == wanted and not is_guest_id(row["player_id"])
+            }
+            if len(known) > 1:
+                return refuse(
+                    f'More than one player is called "{player_name}" in this event. Enter the Player ID as well.'
+                )
+            player_id = known.pop() if known else guest_id(player_name)
+
+        mine = {
+            row["day_type"]: row
+            for row in db.execute(
+                "SELECT * FROM submissions WHERE event_uid = ? AND player_id = ?",
+                (event_uid, player_id),
+            ).fetchall()
+        }
+        title = admin_day_title(day_type, config)
+        start = slot_start_minutes(slot_count)[slot_index]
+        when = f"{hhmm(start)}-{hhmm(start + 30)} UTC"
+
+        if day_type in mine:
+            # Signed up for this day already: the same as pressing "Assign"
+            shown_name = mine[day_type]["player_name"]
+            place_player(db, event_uid, day_type, slot_index, player_id)
+            db.commit()
+            app.audit_logger.info(
+                f"ADMIN: Manual add - Player {player_id} was signed up already, placed in slot "
+                f"{slot_index} for day {day_type} in event {event_uid}"
+            )
+            flash(f"{shown_name} had signed up for {title} already and now has {when}.", "success")
+            return back
+
+        other = next(iter(mine.values()), None)
+        if other is not None:
+            # Known from another day of this event: one name per player
+            player_name = other["player_name"]
+            alliance_name = alliance_name or (other["alliance_name"] or "")
+            avatar_url = other["avatar_url"]
+        elif not is_guest_id(player_id):
+            info, status = None, None
+            if player_lookup.lookup_enabled():
+                info = player_lookup.get_cached(db, player_id)
+                if info is None and mightpulse_budget(db, 1):
+                    status, info = player_lookup.fetch_one(player_id)
+                    if status == player_lookup.OK:
+                        player_lookup.store_cached(db, player_id, info)
+                    else:
+                        info = None
+            if info:
+                player_name = player_name or info["nickname"][:MAX_NAME_LENGTH]
+                alliance_name = alliance_name or (info.get("alliance") or "")[:MAX_ALLIANCE_LENGTH]
+                avatar_url = validate_safe_url(info.get("avatar_url"))
+            elif not player_name:
+                if status == player_lookup.NOT_FOUND:
+                    return refuse(
+                        f"No player with ID {player_id} was found. Check the ID, or enter the name as well to add the player anyway."
+                    )
+                return refuse(
+                    "The name could not be looked up. Enter the name as well."
+                )
+
+        db.execute(
+            "INSERT INTO submissions (id, event_uid, day_type, player_name, player_id, avatar_url, "
+            "alliance_name, resources, raw_data, feasible_slots, favorite_slots, added_by) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                f"{event_uid}_{player_id}_{day_type}",
+                event_uid,
+                day_type,
+                player_name,
+                player_id,
+                avatar_url,
+                alliance_name,
+                0,
+                "{}",
+                json.dumps([slot_index]),
+                "[]",
+                current_admin(),
+            ),
+        )
+        place_player(db, event_uid, day_type, slot_index, player_id)
+        db.commit()
+        app.audit_logger.info(
+            f"ADMIN: Manual add - Player {player_name} ({player_id}) added to slot {slot_index} "
+            f"for day {day_type} in event {event_uid}"
+        )
+        flash(f"{player_name} was added to {title} at {when}.", "success")
+        return back
 
     @app.route("/admin/distribute", methods=["POST"])
     @admin_required
@@ -2712,7 +2860,7 @@ def create_app():
             writer.writerow(
                 [
                     a["day_type"],
-                    a["player_id"],
+                    "" if is_guest_id(a["player_id"]) else a["player_id"],
                     a["player_name"],
                     slot_labels[a["slot_index"]],
                 ]
@@ -2741,7 +2889,7 @@ def create_app():
         submissions = db.execute(
             """
             SELECT day_type, player_name, player_id, avatar_url, backpack_url, 
-                   alliance_name, resources, raw_data, feasible_slots, favorite_slots, status 
+                   alliance_name, resources, raw_data, feasible_slots, favorite_slots, status, added_by
             FROM submissions 
             WHERE event_uid = ?
             """,
@@ -2764,6 +2912,7 @@ def create_app():
                     "feasible_slots": s["feasible_slots"],
                     "favorite_slots": s["favorite_slots"],
                     "status": s["status"],
+                    "added_by": s["added_by"],
                 }
             )
 
@@ -2928,8 +3077,8 @@ def create_app():
                 INSERT INTO submissions (
                     id, event_uid, day_type, player_name, player_id, 
                     avatar_url, backpack_url, alliance_name, resources, 
-                    raw_data, feasible_slots, favorite_slots, status
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    raw_data, feasible_slots, favorite_slots, status, added_by
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     sub_id,
@@ -2945,6 +3094,7 @@ def create_app():
                     feasible_slots_str,
                     item["favorite_slots"],
                     item.get("status", "Pending"),
+                    str(item["added_by"])[:60] if item.get("added_by") else None,
                 ),
             )
 

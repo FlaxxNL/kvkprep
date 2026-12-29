@@ -106,6 +106,75 @@
         return form;
     }
 
+    function field(form, id, name, label, attributes) {
+        var wrap = make('div', 'field');
+        var title = make('label', '', label);
+        title.setAttribute('for', id);
+        var input = make('input', 'input input-small');
+        input.setAttribute('type', 'text');
+        input.setAttribute('id', id);
+        input.setAttribute('name', name);
+        input.setAttribute('autocomplete', 'off');
+        Object.keys(attributes || {}).forEach(function (key) {
+            input.setAttribute(key, attributes[key]);
+        });
+        wrap.appendChild(title);
+        wrap.appendChild(input);
+        form.appendChild(wrap);
+        return input;
+    }
+
+    // "+ Add player by hand": put someone who did not sign up into this slot
+    function addPlayerBlock(day, index, time, assignment, urls) {
+        var block = make('div', 'drawer-add');
+        var open = make('button', 'btn btn-small', '+ Add player by hand');
+        open.setAttribute('type', 'button');
+        open.setAttribute('aria-expanded', 'false');
+        block.appendChild(open);
+
+        var form = make('form', 'drawer-add-form');
+        form.hidden = true;
+        form.setAttribute('method', 'POST');
+        form.setAttribute('action', urls.getAttribute('data-add') || '');
+        if (assignment) {
+            form.setAttribute('data-confirm', 'This slot is already assigned to ' + assignment.player_name + '. Replace with the player you add?');
+        }
+        var hidden = { csrf_token: urls.getAttribute('data-csrf') || '', day_type: day, slot_index: index };
+        Object.keys(hidden).forEach(function (name) {
+            var input = make('input');
+            input.setAttribute('type', 'hidden');
+            input.setAttribute('name', name);
+            input.setAttribute('value', hidden[name]);
+            form.appendChild(input);
+        });
+        var lookup = urls.getAttribute('data-lookup') === '1';
+        form.appendChild(make('p', 'hint', 'For a player who did not sign up. Enter the Player ID, the name, or both. '
+            + (lookup ? 'With a Player ID the name is looked up for you. ' : '')
+            + 'The slot is locked for the player right away.'));
+        var fields = make('div', 'drawer-add-fields');
+        var id = field(fields, 'add-id-' + day, 'player_id', 'Player ID', { inputmode: 'numeric', maxlength: '20' });
+        var name = field(fields, 'add-name-' + day, 'player_name', lookup ? 'Name (optional with an ID)' : 'Name', { maxlength: '60' });
+        field(fields, 'add-alliance-' + day, 'alliance_name', 'Alliance (optional)', { maxlength: '20' });
+        form.appendChild(fields);
+        var submit = make('button', 'btn btn-small btn-primary', 'Add to ' + time[0] + '-' + time[1]);
+        submit.setAttribute('type', 'submit');
+        submit.disabled = true;
+        form.appendChild(submit);
+        block.appendChild(form);
+
+        function check() {
+            submit.disabled = !(id.value.trim() || name.value.trim());
+        }
+        id.addEventListener('input', check);
+        name.addEventListener('input', check);
+        open.addEventListener('click', function () {
+            form.hidden = !form.hidden;
+            open.setAttribute('aria-expanded', form.hidden ? 'false' : 'true');
+            if (!form.hidden) id.focus();
+        });
+        return block;
+    }
+
     function selectSlot(day, index) {
         var data = dayData(day);
         if (!data) return;
@@ -173,6 +242,11 @@
             row.appendChild(side);
             body.appendChild(row);
         });
+
+        // Under the list, outside the part that scrolls
+        var oldAdd = $('.drawer-add', data.drawer);
+        if (oldAdd) data.drawer.removeChild(oldAdd);
+        data.drawer.appendChild(addPlayerBlock(day, index, time, assignment, urls));
 
         // Every day keeps its own selected slot
         $all('.cell').forEach(function (cell) {
