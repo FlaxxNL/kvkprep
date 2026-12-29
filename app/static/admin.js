@@ -124,10 +124,10 @@
         return input;
     }
 
-    // "+ Add player by hand": put someone who did not sign up into this slot
+    // "+ Add player manually": put someone who did not sign up into this slot
     function addPlayerBlock(day, index, time, assignment, urls) {
         var block = make('div', 'drawer-add');
-        var open = make('button', 'btn btn-small', '+ Add player by hand');
+        var open = make('button', 'btn btn-small', '+ Add player manually');
         open.setAttribute('type', 'button');
         open.setAttribute('aria-expanded', 'false');
         block.appendChild(open);

@@ -9,8 +9,8 @@ Admins can put a player who did not sign up into a time slot. The database gets 
 
 ### Added
 
-- **Add player by hand:** tap a time slot in the grid on the admin page. Under the slot details there
-  is a new button "+ Add player by hand". Enter the Player ID, the name, or both (and the alliance if
+- **Add player manually:** tap a time slot in the grid on the admin page. Under the slot details there
+  is a new button "+ Add player manually". Enter the Player ID, the name, or both (and the alliance if
   you like) and the player gets that slot, locked right away. It also works when registration has
   closed.
   - With a Player ID the name, alliance and avatar are looked up (when the player lookup is switched
